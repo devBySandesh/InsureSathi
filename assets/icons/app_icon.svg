@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title description">
+  <title id="title">insureSaathi</title>
+  <desc id="description">A closed ledger with a two-column table on the cover.</desc>
+  <rect width="512" height="512" fill="#FFFFFF"/>
+  <path fill="#164E63" fill-rule="evenodd" d="
+    M30 11h36a12 12 0 0 1 12 12v40a4 4 0 0 1-4 4H30
+    a6 6 0 0 0 0 12h45a3 3 0 0 1 0 6H30
+    a12 12 0 0 1-12-12V23a12 12 0 0 1 12-12Z
+    M34 27h5a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z
+    M48 27h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H48a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z
+    M34 41h5a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z
+    M48 41h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H48a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z
+  "/>
+</svg>
