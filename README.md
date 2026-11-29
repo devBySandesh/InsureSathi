@@ -2,7 +2,7 @@
 
 InsureSathi is an Android prototype for LIC advisors. The planned workflow lets an advisor enter a policy, save it as a draft, review and approve it, and see when its next premium is due.
 
-The current Flutter app has a demo sign-in screen and a portfolio with **Upcoming Dues**, **Active**, and **Drafts** tabs. Each tab shows its empty state. The demo opens without credentials or a Supabase project.
+The current Flutter app has demo sign-in and sign-up screens and a portfolio with **Upcoming Dues**, **Active**, and **Drafts** tabs. Each tab shows its empty state. Both forms check input format locally and run without a Supabase project.
 
 ## Run on Android
 
@@ -24,7 +24,7 @@ Replace `DEVICE_ID` with the Android device ID from `flutter devices`:
 flutter run -d DEVICE_ID
 ```
 
-On the phone, tap **Open demo portfolio**. The app opens on **Upcoming Dues**. Switch to **Active** and **Drafts** to check that each tab shows its own title and empty state. Run `flutter analyze` from the repository root to check the Dart code.
+On the phone, enter a demo email such as `advisor@example.com` and a password of at least six characters such as `Demo123!`, then tap **Sign In**. The app opens on **Upcoming Dues**. Switch to **Active** and **Drafts** to check that each tab shows its own title and empty state. Run `flutter analyze` from the repository root to check the Dart code.
 
 ## Planned advisor workflow
 
@@ -39,7 +39,7 @@ Use fictional records in development, demos, and the advisor trial. Share trial 
 
 | Path | Contents |
 | --- | --- |
-| [`lib/main.dart`](lib/main.dart) | App entry point, theme, demo sign-in, and portfolio tabs |
+| [`lib/main.dart`](lib/main.dart) | App entry point, theme, demo account screens, and portfolio tabs |
 | [`assets/icons/`](assets/icons/) | Editable SVG and PNG icon artwork |
 | [`android/`](android/) | Android app configuration and launcher resources |
 | [`pubspec.yaml`](pubspec.yaml) | Dart SDK constraint, dependencies, and asset declarations |
