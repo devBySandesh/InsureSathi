@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,23 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 const _appName = 'InsureSathi';
 const _appThemeColor = Color(0xFF164E63);
+final _emailConfirmationRedirect = Uri.parse(
+  'dev.insuresathi.app://auth-callback',
+);
+final _confirmationParameter = RegExp(
+  r'(?:^|&)(?:code|error|error_code|error_description)=',
+);
+
+bool _isEmailConfirmationCallback(Uri uri) {
+  if (uri.scheme != _emailConfirmationRedirect.scheme ||
+      uri.authority != _emailConfirmationRedirect.authority ||
+      (uri.path.isNotEmpty && uri.path != '/')) {
+    return false;
+  }
+
+  return _confirmationParameter.hasMatch(uri.query) ||
+      _confirmationParameter.hasMatch(uri.fragment);
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,12 +40,121 @@ Future<void> main() async {
   await Supabase.initialize(
     url: supabaseUrl,
     publishableKey: supabasePublishableKey,
+    authOptions: const FlutterAuthClientOptions(
+      detectSessionInUriPredicate: _isEmailConfirmationCallback,
+    ),
   );
   runApp(const InsureSathiApp());
 }
 
-class InsureSathiApp extends StatelessWidget {
+class InsureSathiApp extends StatefulWidget {
   const InsureSathiApp({super.key});
+
+  @override
+  State<InsureSathiApp> createState() => _InsureSathiAppState();
+}
+
+class _InsureSathiAppState extends State<InsureSathiApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  late final StreamSubscription<AuthState> _authSubscription;
+  bool _portfolioOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen(
+      _onAuthStateChange,
+      onError: (Object _, StackTrace _) => _showConfirmationError(),
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_authSubscription.cancel());
+    super.dispose();
+  }
+
+  void _onAuthStateChange(AuthState state) {
+    final session = state.session;
+    if (state.event != AuthChangeEvent.signedIn || session == null) {
+      return;
+    }
+
+    _afterFrame(() {
+      final navigator = _navigatorKey.currentState;
+      final currentSession = Supabase.instance.client.auth.currentSession;
+      if (_portfolioOpen ||
+          navigator == null ||
+          currentSession == null ||
+          currentSession.isExpired ||
+          currentSession.user.id != session.user.id) {
+        return;
+      }
+
+      _portfolioOpen = true;
+      unawaited(
+        navigator
+            .pushAndRemoveUntil<void>(
+              MaterialPageRoute<void>(builder: (_) => const PortfolioScreen()),
+              (route) => route.isFirst,
+            )
+            .whenComplete(() {
+              _portfolioOpen = false;
+            }),
+      );
+      _showGreeting(currentSession.user);
+    });
+  }
+
+  void _afterFrame(VoidCallback callback) {
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (mounted) callback();
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  void _showConfirmationError() {
+    _afterFrame(() {
+      if (_portfolioOpen) return;
+      _messengerKey.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not finish confirmation. Open the latest link on the '
+            'device you signed up on, or try signing in.',
+          ),
+        ),
+      );
+    });
+  }
+
+  void _showGreeting(User user) {
+    final metadata = user.userMetadata;
+    var displayName = user.email?.split('@').first ?? '';
+    for (final name in [metadata?['full_name'], metadata?['name']]) {
+      if (name is String && name.trim().isNotEmpty) {
+        displayName = name.trim();
+        break;
+      }
+    }
+
+    _messengerKey.currentState
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            displayName.isEmpty ? 'Hi' : 'Hi $displayName',
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          behavior: SnackBarBehavior.floating,
+          width: 220,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +162,8 @@ class InsureSathiApp extends StatelessWidget {
       title: _appName,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(colorSchemeSeed: _appThemeColor),
+      navigatorKey: _navigatorKey,
+      scaffoldMessengerKey: _messengerKey,
       home: const SignInScreen(),
     );
   }
@@ -49,9 +179,6 @@ class SignInScreen extends StatelessWidget {
       submitLabel: 'Sign In',
       footerPrompt: "Don't have an account?",
       footerLabel: 'Create an account',
-      onAuthenticated: () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute<void>(builder: (_) => const PortfolioScreen())),
       onFooterPressed: () => Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => const SignUpScreen())),
     );
@@ -63,17 +190,12 @@ class SignUpScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    void returnToSignIn() => Navigator.of(context).pop();
-
     return _AccountScreen(
       greeting: 'Create your account',
       submitLabel: 'Sign Up',
       footerPrompt: 'Already have an account?',
       footerLabel: 'Log in',
-      onAuthenticated: () => Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(builder: (_) => const PortfolioScreen()),
-      ),
-      onFooterPressed: returnToSignIn,
+      onFooterPressed: () => Navigator.of(context).pop(),
       isSignUp: true,
     );
   }
@@ -85,7 +207,6 @@ class _AccountScreen extends StatefulWidget {
     required this.submitLabel,
     required this.footerPrompt,
     required this.footerLabel,
-    required this.onAuthenticated,
     required this.onFooterPressed,
     this.isSignUp = false,
   });
@@ -94,7 +215,6 @@ class _AccountScreen extends StatefulWidget {
   final String submitLabel;
   final String footerPrompt;
   final String footerLabel;
-  final VoidCallback onAuthenticated;
   final VoidCallback onFooterPressed;
   final bool isSignUp;
 
@@ -175,6 +295,7 @@ class _AccountScreenState extends State<_AccountScreen> {
           ? await auth.signUp(
               email: email,
               password: password,
+              emailRedirectTo: _emailConfirmationRedirect.toString(),
               data: {
                 'full_name': fullName,
                 if (phone.isNotEmpty) 'phone': phone,
@@ -216,40 +337,6 @@ class _AccountScreenState extends State<_AccountScreen> {
         });
       }
     }
-
-    final session = response?.session;
-    if (mounted && session != null) {
-      _completeAuthentication(session.user, email, fullName);
-    }
-  }
-
-  void _completeAuthentication(User user, String email, String fullName) {
-    final metadata = user.userMetadata;
-    var displayName = email.split('@').first;
-    for (final name in [fullName, metadata?['full_name'], metadata?['name']]) {
-      if (name is String && name.trim().isNotEmpty) {
-        displayName = name.trim();
-        break;
-      }
-    }
-
-    final messenger = ScaffoldMessenger.of(context);
-    widget.onAuthenticated();
-    messenger
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Hi $displayName',
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          behavior: SnackBarBehavior.floating,
-          width: 220,
-          duration: const Duration(seconds: 2),
-        ),
-      );
   }
 
   @override
@@ -314,7 +401,7 @@ class _AccountScreenState extends State<_AccountScreen> {
     final feedback =
         _authError ??
         (_needsEmailConfirmation
-            ? 'Check your email to confirm your account, then log in.'
+            ? 'Open the confirmation link from your email on this device to finish signing up.'
             : null);
     final buttonTextStyle = Theme.of(context).textTheme.labelLarge!
         .copyWith(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0);

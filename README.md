@@ -2,7 +2,7 @@
 
 InsureSathi is an Android prototype for LIC advisors. The planned workflow lets an advisor enter a policy, save it as a draft, review and approve it, and see when its next premium is due.
 
-The current Flutter app has demo sign-in and sign-up screens and a portfolio with **Upcoming Dues**, **Active**, and **Drafts** tabs. Each tab shows its empty state. Both forms check input format locally and run without a Supabase project.
+The current Flutter app uses Supabase Auth for email sign-in and sign-up and has a portfolio with **Upcoming Dues**, **Active**, and **Drafts** tabs. Each tab shows its empty state.
 
 ## Run on Android
 
@@ -24,7 +24,13 @@ Replace `DEVICE_ID` with the Android device ID from `flutter devices`:
 flutter run -d DEVICE_ID
 ```
 
-On the phone, enter a demo email such as `advisor@example.com` and a password of at least six characters such as `Demo123!`, then tap **Sign In**. The app opens on **Upcoming Dues**. Switch to **Active** and **Drafts** to check that each tab shows its own title and empty state. Run `flutter analyze` from the repository root to check the Dart code.
+On the phone, enter the credentials for a confirmed Supabase test user and tap **Sign In**. The app opens on **Upcoming Dues**. Switch to **Active** and **Drafts** to check that each tab shows its own title and empty state. Run `flutter analyze` from the repository root to check the Dart code.
+
+### Email confirmation
+
+In the Supabase dashboard, add `dev.insuresathi.app://auth-callback` under **Authentication → URL Configuration → Redirect URLs**. The **Confirm signup** email should link to `{{ .ConfirmationURL }}` so Supabase includes the app redirect.
+
+Install the updated Android app, sign up, then open the new confirmation email on the same device. After Supabase confirms the address, the link opens InsureSathi and takes the user to the portfolio.
 
 ## Planned advisor workflow
 
@@ -39,7 +45,7 @@ Use fictional records in development, demos, and the advisor trial. Share trial 
 
 | Path | Contents |
 | --- | --- |
-| [`lib/main.dart`](lib/main.dart) | App entry point, theme, demo account screens, and portfolio tabs |
+| [`lib/main.dart`](lib/main.dart) | App entry point, theme, Supabase account screens, and portfolio tabs |
 | [`assets/icons/`](assets/icons/) | Editable SVG and PNG icon artwork |
 | [`android/`](android/) | Android app configuration and launcher resources |
 | [`pubspec.yaml`](pubspec.yaml) | Dart SDK constraint, dependencies, and asset declarations |
