@@ -81,6 +81,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.4"
+  circle_flags:
+    dependency: transitive
+    description:
+      name: circle_flags
+      sha256: aa4adae6565cecfc9fbfcb1336bcbabce718c0b0799d4b1bae7ad7e94ad05b75
+      url: "https://pub.dev"
+    source: hosted
+    version: "7.0.0"
   cli_util:
     dependency: transitive
     description:
@@ -145,6 +153,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.4.1"
+  diacritic:
+    dependency: transitive
+    description:
+      name: diacritic
+      sha256: "12981945ec38931748836cd76f2b38773118d0baef3c68404bdfde9566147876"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.6"
   fake_async:
     dependency: transitive
     description:
@@ -453,6 +469,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.1.0"
+  phone_form_field:
+    dependency: "direct main"
+    description:
+      name: phone_form_field
+      sha256: a39762099db4449d78b1ff98e1a2017adc2d28961bcbf512f6dae6acd261d870
+      url: "https://pub.dev"
+    source: hosted
+    version: "12.0.8"
+  phone_numbers_parser:
+    dependency: transitive
+    description:
+      name: phone_numbers_parser
+      sha256: f5b5761e694388ebf5f59f3764fb62887c849d5ad30db6a8aeea5aef8df2a759
+      url: "https://pub.dev"
+    source: hosted
+    version: "9.2.3"
   platform:
     dependency: transitive
     description:
@@ -518,7 +550,7 @@ packages:
     source: hosted
     version: "1.1.1"
   shared_preferences:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: shared_preferences
       sha256: "1e85e0dccf5b4a016077fea7dfbb4a7cb39c759ac1596fcf60c06deadb7da91f"
