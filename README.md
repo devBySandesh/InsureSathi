@@ -2,7 +2,7 @@
 
 InsureSathi is an Android prototype for LIC advisors. The planned workflow lets an advisor enter a policy, save it as a draft, review and approve it, and see when its next premium is due.
 
-The current Flutter app uses Supabase Auth for email sign-in and sign-up and has a portfolio with **Upcoming Dues**, **Active**, and **Drafts** tabs. Each tab shows its empty state.
+The Flutter app uses Supabase Auth for sign-in and sign-up. Open **Active** to view approved policies and **Drafts** to create, save, and reopen policy drafts.
 
 ## Run on Android
 
@@ -24,7 +24,19 @@ Replace `DEVICE_ID` with the Android device ID from `flutter devices`:
 flutter run -d DEVICE_ID
 ```
 
-On the phone, enter the credentials for a confirmed Supabase test user and tap **Sign In**. The app opens on **Upcoming Dues**. Switch to **Active** and **Drafts** to check that each tab shows its own title and empty state. Run `flutter analyze` from the repository root to check the Dart code.
+On the phone, enter the credentials for a confirmed Supabase test user and tap **Sign In**. The app opens on **Upcoming Dues**. Run `flutter analyze` from the repository root to check the Dart code.
+
+### Policies database
+
+For a new database, run [the portfolio schema](database/schema.sql) and [the shared insurers migration](database/migrations/002_manage_shared_insurers.sql) in Supabase. Run [the policy drafts migration](database/migrations/003_save_policy_drafts.sql) after those are in place.
+
+Apply the policy nominees migration after the policy drafts migration. Approved policies require at least one complete nominee. Nominee shares are split equally, with any remaining hundredths of a percent assigned in form order. [Policy nominees migration](database/migrations/005_save_policy_nominees.sql)
+
+After the policy drafts migration, apply the migration that grants advisors read access to their approved policies. [Active policies migration](database/migrations/006_read_active_policies.sql)
+
+Apply the policy form migration after the nominees and Active migrations. **Save Draft** requires a policy number and stores unfinished form entries. **Save Policy** validates the completed form and moves the policy to **Active**. [Policy form migration](database/migrations/007_save_and_approve_policies.sql)
+
+Insurers and plans are shared. Each advisor sees policies and policyholders assigned to their Supabase user ID through `advisor_id`. To use existing demo records, assign the intended account to the fictional policyholders and their policies in the same transaction.
 
 ### Email confirmation
 

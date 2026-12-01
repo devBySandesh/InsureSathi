@@ -6,8 +6,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../features/auth/auth_repository.dart';
 import '../features/auth/auth_state_controller.dart';
 import '../features/auth/sign_in_screen.dart';
+import '../features/insurers/insurance_plan_repository.dart';
 import '../features/insurers/insurer_info_screen.dart';
 import '../features/insurers/insurer_repository.dart';
+import '../features/insurers/plan_info_screen.dart';
+import '../features/portfolio/policy_repository.dart';
 import '../features/portfolio/portfolio_screen.dart';
 import '../features/profile/profile_screen.dart';
 import 'app_branding.dart';
@@ -17,13 +20,23 @@ class InsureSathiApp extends StatefulWidget {
     super.key,
     required this.initializeAuth,
     this.createInsurerRepository = _createInsurerRepository,
+    this.createInsurancePlanRepository = _createInsurancePlanRepository,
+    this.createPolicyRepository = _createPolicyRepository,
   });
 
   final Future<AuthRepository> Function() initializeAuth;
   final InsurerRepository Function() createInsurerRepository;
+  final InsurancePlanRepository Function() createInsurancePlanRepository;
+  final PolicyRepository Function() createPolicyRepository;
 
   static InsurerRepository _createInsurerRepository() =>
       InsurerRepository(Supabase.instance.client);
+
+  static InsurancePlanRepository _createInsurancePlanRepository() =>
+      InsurancePlanRepository(Supabase.instance.client);
+
+  static PolicyRepository _createPolicyRepository() =>
+      PolicyRepository(Supabase.instance.client);
 
   @override
   State<InsureSathiApp> createState() => _InsureSathiAppState();
@@ -172,6 +185,21 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
     );
   }
 
+  void _openPlanInfo() {
+    if (_authController.session == null) return;
+
+    final planRepository = widget.createInsurancePlanRepository();
+    final insurerRepository = widget.createInsurerRepository();
+    _navigatorKey.currentState?.push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PlanInfoScreen(
+          planRepository: planRepository,
+          insurerRepository: insurerRepository,
+        ),
+      ),
+    );
+  }
+
   Widget _buildHome() {
     if (_authController.startupFailed) {
       return const Scaffold(
@@ -190,7 +218,9 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
       return PortfolioScreen(
         onOpenProfile: _openProfile,
         onOpenInsurerInfo: _openInsurerInfo,
+        onOpenPlanInfo: _openPlanInfo,
         onSignOut: _authController.signOut,
+        createPolicyRepository: widget.createPolicyRepository,
       );
     }
     if (_authController.showsPortfolio) {
