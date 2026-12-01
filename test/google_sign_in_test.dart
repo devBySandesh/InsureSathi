@@ -6,6 +6,7 @@ import 'package:insure_sathi/features/auth/auth_repository.dart';
 import 'package:insure_sathi/features/auth/auth_state_controller.dart';
 import 'package:insure_sathi/features/auth/sign_in_screen.dart';
 import 'package:insure_sathi/features/auth/sign_up_screen.dart';
+import 'package:insure_sathi/features/portfolio/policy_repository.dart';
 import 'package:insure_sathi/features/portfolio/portfolio_screen.dart';
 import 'package:insure_sathi/features/profile/profile_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,6 +71,7 @@ void main() {
     (tester) async {
       final savedSession = _savedSession();
       final repository = _TestAuthRepository()..currentSession = savedSession;
+      final policies = _TestPolicyRepository();
       addTearDown(repository.authEvents.close);
       SharedPreferences.setMockInitialValues({_signInPreference: true});
       final initialization = Completer<AuthRepository>();
@@ -79,6 +81,7 @@ void main() {
             expect(find.byType(PortfolioScreen), findsOneWidget);
             return initialization.future;
           },
+          createPolicyRepository: () => policies,
         ),
       );
       await tester.pump();
@@ -90,6 +93,7 @@ void main() {
       await tester.pump();
       expect(find.text('InsureSathi'), findsOneWidget);
       expect(find.byType(BackButton), findsNothing);
+      expect(policies.activeRequests, 0);
 
       final menu = find.byType(DrawerButton);
       final profileTile = find.widgetWithText(ListTile, 'Profile');
@@ -110,7 +114,9 @@ void main() {
 
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      expect(find.text('No active policies yet.'), findsOneWidget);
+      expect(policies.activeRequests, 1);
+      expect(find.text('SAMPLE-0001'), findsOneWidget);
+      expect(find.text('Sample Policyholder • Sample Insurer'), findsOneWidget);
 
       await tester.tap(menu);
       await tester.pumpAndSettle();
@@ -349,6 +355,22 @@ Session _savedSession() => Session(
     createdAt: '2026-01-01T00:00:00Z',
   ),
 );
+
+class _TestPolicyRepository extends Fake implements PolicyRepository {
+  int activeRequests = 0;
+
+  @override
+  Future<List<ActivePolicy>> listActive() async {
+    activeRequests++;
+    return const [
+      ActivePolicy(
+        policyNumber: 'SAMPLE-0001',
+        policyholderName: 'Sample Policyholder',
+        insurerName: 'Sample Insurer',
+      ),
+    ];
+  }
+}
 
 class _TestAuthRepository implements AuthRepository {
   final authEvents = StreamController<AuthState>.broadcast();
