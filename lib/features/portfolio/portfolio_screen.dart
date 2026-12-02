@@ -106,6 +106,13 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         ),
       );
 
+      print('_openPolicyForm completed with saved=$saved');
+
+      if (!mounted) {
+        print('Not mounted after push, returning');
+        return;
+      }
+
       if (!mounted || saved == null) return;
       if (saved == PolicySaveMode.approved) {
         setState(() {
@@ -114,11 +121,17 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         });
         _showMessage('Policy saved.');
       } else {
-        setState(() => _drafts = _loadDrafts());
+        setState(() {
+          _drafts = _loadDrafts();
+        });
         _showMessage('Draft saved.');
       }
-    } catch (_) {
-      if (mounted) _showMessage('Could not load the policy form. Try again.');
+    } catch (e, stackTrace) {
+      print('Error in _openPolicyForm: $e');
+      print('StackTrace: $stackTrace');
+      if (mounted) {
+        _showMessage('Could not load the policy form: $e');
+      }
     } finally {
       if (mounted) setState(() => _isOpeningPolicyForm = false);
     }
@@ -235,8 +248,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         flexibleSpace: DecoratedBox(decoration: _appBarDecoration),
         systemOverlayStyle: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.light,
-          statusBarBrightness: Brightness.dark,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
         ),
       ),
       drawer: Drawer(
@@ -386,9 +399,33 @@ class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
               policy.policyholderName,
               policy.insurerName,
             ].nonNulls.join(' • ');
-            return ListTile(
-              title: Text(policy.policyNumber),
-              subtitle: details.isEmpty ? null : Text(details),
+            return Card(
+                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        policy.policyNumber,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 20,
+                        ),
+                      ),
+                      if (details.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          details,
+                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                            fontSize: 16,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
             );
           },
         );
