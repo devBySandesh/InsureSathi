@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_branding.dart';
 import 'policy_form_screen.dart';
+import 'policy_detail_screen.dart';
 import 'policy_repository.dart';
 
 class PortfolioScreen extends StatefulWidget {
@@ -137,10 +138,27 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     }
   }
 
+  Future<void> _openPolicyDetail(ActivePolicy policy) async {
+    final details = await _policyRepository.getActivePolicyDetails(policy.policyNumber);
+    if (!mounted) return;
+    if (details == null) {
+      _showMessage('Could not load policy details.');
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PolicyDetailScreen(policy: details),
+      ),
+    );
+  }
+
   Widget _buildTabBody(int tabIndex) {
     switch (tabIndex) {
       case 1:
-        return _ActivePoliciesTab(loadPolicies: _loadActivePolicies);
+        return _ActivePoliciesTab(
+          loadPolicies: _loadActivePolicies,
+          onOpenDetail: _openPolicyDetail,
+        );
       case 2:
         return _buildDrafts();
       default:
@@ -341,9 +359,13 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 }
 
 class _ActivePoliciesTab extends StatefulWidget {
-  const _ActivePoliciesTab({required this.loadPolicies});
+  const _ActivePoliciesTab({
+    required this.loadPolicies,
+    required this.onOpenDetail,
+  });
 
   final Future<List<ActivePolicy>> Function() loadPolicies;
+  final void Function(ActivePolicy) onOpenDetail;
 
   @override
   State<_ActivePoliciesTab> createState() => _ActivePoliciesTabState();
@@ -400,7 +422,10 @@ class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
               policy.insurerName,
             ].nonNulls.join(' • ');
             return Card(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: InkWell(
+                onTap: () => widget.onOpenDetail(policy),
+                borderRadius: BorderRadius.circular(12),
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
@@ -423,9 +448,21 @@ class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
                           ),
                         ),
                       ],
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Icon(
+                            Icons.chevron_right,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            size: 20,
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
+              ),
             );
           },
         );
