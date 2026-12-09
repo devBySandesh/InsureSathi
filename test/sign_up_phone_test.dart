@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:insure_sathi/features/auth/auth_repository.dart';
 import 'package:insure_sathi/features/auth/sign_up_screen.dart';
@@ -119,10 +121,14 @@ class _RecordingAuthRepository implements AuthRepository {
   Future<void> signOut() => throw UnimplementedError();
 
   @override
+  Future<Uint8List?> loadProfilePhoto(String userId) => throw UnimplementedError();
+
+  @override
   Future<void> updateProfile({
     required String userId,
     String? fullName,
     String? phone,
+    Uint8List? photo,
   }) => throw UnimplementedError();
 
   @override

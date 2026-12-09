@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../app/page_header.dart';
 import 'insurance_plan_repository.dart';
 import 'insurer_repository.dart';
 
@@ -124,10 +125,7 @@ class _PlanInfoScreenState extends State<PlanInfoScreen> {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: colors.surfaceContainerLow,
-      appBar: AppBar(
-        title: const Text('Plan Info'),
-        backgroundColor: colors.surfaceContainerLow,
-      ),
+      appBar: const PageHeader(title: 'Plan Info'),
       body: SafeArea(
         child: Center(
           child: FractionallySizedBox(

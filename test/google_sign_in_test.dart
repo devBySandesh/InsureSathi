@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:insure_sathi/app/insure_sathi_app.dart';
@@ -10,6 +11,7 @@ import 'package:insure_sathi/features/portfolio/policy_repository.dart';
 import 'package:insure_sathi/features/portfolio/portfolio_screen.dart';
 import 'package:insure_sathi/features/profile/profile_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phone_form_field/phone_form_field.dart' show CountryButton, IsoCode;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -23,7 +25,10 @@ void main() {
     addTearDown(repository.authEvents.close);
     final initialization = Completer<AuthRepository>();
     await tester.pumpWidget(
-      InsureSathiApp(initializeAuth: () => initialization.future),
+      InsureSathiApp(
+        initializeAuth: () => initialization.future,
+        createPolicyRepository: _TestPolicyRepository.new,
+      ),
     );
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.byType(PortfolioScreen), findsNothing);
@@ -89,15 +94,18 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.byType(SignInScreen, skipOffstage: false), findsNothing);
 
-      await tester.tap(find.text('Active'));
+      expect(find.widgetWithText(AppBar, 'Upcoming Dues'), findsOneWidget);
+      expect(find.text('Active'), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Active'));
       await tester.pump();
-      expect(find.text('InsureSathi'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Active'), findsOneWidget);
       expect(find.byType(BackButton), findsNothing);
       expect(policies.activeRequests, 0);
+      expect(policies.dueRequests, 0);
 
       final menu = find.byType(DrawerButton);
-      final profileTile = find.widgetWithText(ListTile, 'Profile');
-      final signOutTile = find.widgetWithText(ListTile, 'Sign out');
+      final profileTile = find.widgetWithText(ListTile, 'My Profile');
+      final signOutTile = find.widgetWithText(ListTile, 'Sign Out');
       await tester.tap(menu);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -108,7 +116,7 @@ void main() {
       initialization.complete(repository);
       await tester.pumpAndSettle();
       expect(tester.widget<ListTile>(profileTile).enabled, isTrue);
-      await tester.tap(find.text('Profile'));
+      await tester.tap(profileTile);
       await tester.pumpAndSettle();
       expect(find.byType(ProfileScreen), findsOneWidget);
 
@@ -120,7 +128,7 @@ void main() {
 
       await tester.tap(menu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Sign out'));
+      await tester.tap(signOutTile);
       await tester.pumpAndSettle();
       expect(repository.currentSession, isNull);
       expect(find.byType(SignInScreen), findsOneWidget);
@@ -145,20 +153,23 @@ void main() {
     addTearDown(repository.authEvents.close);
     await _openApp(tester, repository);
 
-    Future<void> openProfile() async {
+    Future<void> openProfile(String displayName) async {
       await tester.tap(find.byType(DrawerButton));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Profile'));
+      expect(find.widgetWithText(Drawer, 'Hi 👋🏻 $displayName'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, 'My Profile'));
       await tester.pumpAndSettle();
     }
 
-    await openProfile();
+    await openProfile('Test Advisor');
     final name = _profileField('Full name');
     final phone = _profileField('Phone number (optional)');
     final email = tester.widget<TextField>(_profileField('Email address'));
     final save = find.widgetWithText(FilledButton, 'Save changes');
     expect(tester.widget<TextField>(name).controller!.text, 'Test Advisor');
-    expect(tester.widget<TextField>(phone).controller!.text, '+918123456789');
+    final country = find.byType(CountryButton);
+    expect(tester.widget<CountryButton>(country).isoCode, IsoCode.IN);
+    expect(tester.widget<TextField>(phone).controller!.text, '8123456789');
     expect(email.controller!.text, 'test@example.com');
     expect(email.readOnly, isTrue);
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
@@ -168,10 +179,27 @@ void main() {
     await tester.ensureVisible(save);
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(find.text('Enter a valid phone number.'), findsOneWidget);
+    expect(
+      find.text('Check the number of digits for the selected country.'),
+      findsOneWidget,
+    );
     expect(repository.profileUpdateCount, 0);
 
-    await tester.enterText(phone, '+65 8123 4567');
+    await tester.ensureVisible(country);
+    await tester.tap(country);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.decoration?.hintText == 'Search',
+      ),
+      '+65',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Singapore'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CountryButton>(country).isoCode, IsoCode.SG);
+
+    await tester.enterText(phone, '81234567');
     await tester.pumpAndSettle();
     repository.failProfileUpdate = true;
     await tester.ensureVisible(save);
@@ -181,18 +209,30 @@ void main() {
       find.text('Could not save your profile. Try again.'),
       findsOneWidget,
     );
-    expect(tester.widget<TextField>(phone).controller!.text, '+65 8123 4567');
+    expect(tester.widget<TextField>(phone).controller!.text, '81234567');
 
     repository.failProfileUpdate = false;
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(find.text('Profile updated.'), findsOneWidget);
+    expect(
+      repository.currentSession!.user.userMetadata!['phone'],
+      '+6581234567',
+    );
 
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await openProfile();
+    await openProfile('Updated Advisor');
     expect(tester.widget<TextField>(name).controller!.text, 'Updated Advisor');
-    expect(tester.widget<TextField>(phone).controller!.text, '+6581234567');
+    expect(tester.widget<CountryButton>(country).isoCode, IsoCode.SG);
+    expect(tester.widget<TextField>(phone).controller!.text, '81234567');
+
+    await tester.enterText(phone, '');
+    await tester.pump();
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(repository.currentSession!.user.userMetadata!['phone'], '');
   });
 
   testWidgets('an expired saved session waits for the token refresh', (
@@ -200,10 +240,14 @@ void main() {
   ) async {
     final expired = _savedSession()..expiresAt = 1;
     final repository = _TestAuthRepository()..currentSession = expired;
+    final policies = _TestPolicyRepository();
     addTearDown(repository.authEvents.close);
     SharedPreferences.setMockInitialValues({_signInPreference: true});
     await tester.pumpWidget(
-      InsureSathiApp(initializeAuth: () async => repository),
+      InsureSathiApp(
+        initializeAuth: () async => repository,
+        createPolicyRepository: () => policies,
+      ),
     );
     await tester.pump();
     repository.authEvents.add(
@@ -214,6 +258,7 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.byType(SignInScreen), findsNothing);
 
+    expect(policies.dueRequests, 0);
     final refreshed = _savedSession();
     repository.currentSession = refreshed;
     repository.authEvents.add(
@@ -222,6 +267,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PortfolioScreen), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(policies.dueRequests, 1);
   });
 
   testWidgets('a failed saved-session refresh asks the user to restart', (
@@ -326,7 +372,10 @@ Future<bool?> _readSignInHint() async {
 
 Future<void> _openApp(WidgetTester tester, AuthRepository repository) async {
   await tester.pumpWidget(
-    InsureSathiApp(initializeAuth: () async => repository),
+    InsureSathiApp(
+      initializeAuth: () async => repository,
+      createPolicyRepository: _TestPolicyRepository.new,
+    ),
   );
   await tester.pumpAndSettle();
 }
@@ -358,12 +407,20 @@ Session _savedSession() => Session(
 
 class _TestPolicyRepository extends Fake implements PolicyRepository {
   int activeRequests = 0;
+  int dueRequests = 0;
+
+  @override
+  Future<List<PremiumDue>> listUpcomingDues(int days) async {
+    dueRequests++;
+    return const [];
+  }
 
   @override
   Future<List<ActivePolicy>> listActive() async {
     activeRequests++;
     return const [
       ActivePolicy(
+        id: 'sample-policy-id',
         policyNumber: 'SAMPLE-0001',
         policyholderName: 'Sample Policyholder',
         insurerName: 'Sample Insurer',
@@ -399,10 +456,14 @@ class _TestAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<Uint8List?> loadProfilePhoto(String userId) async => null;
+
+  @override
   Future<void> updateProfile({
     required String userId,
     String? fullName,
     String? phone,
+    Uint8List? photo,
   }) async {
     profileUpdateCount++;
     final session = currentSession!;

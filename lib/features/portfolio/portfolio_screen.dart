@@ -1,14 +1,20 @@
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/app_branding.dart';
+import '../../app/page_header.dart';
 import 'policy_form_screen.dart';
 import 'policy_detail_screen.dart';
 import 'policy_repository.dart';
+import 'portfolio_drawer.dart';
+import 'portfolio_navigation_bar.dart';
+import 'upcoming_dues_tab.dart';
 
 class PortfolioScreen extends StatefulWidget {
   const PortfolioScreen({
     super.key,
+    this.profileName = '',
+    this.profilePhoto,
     required VoidCallback this.onOpenProfile,
     required VoidCallback this.onOpenInsurerInfo,
     required VoidCallback this.onOpenPlanInfo,
@@ -17,12 +23,16 @@ class PortfolioScreen extends StatefulWidget {
   });
 
   const PortfolioScreen.restoringSession({super.key})
-    : onOpenProfile = null,
+    : profileName = '',
+      profilePhoto = null,
+      onOpenProfile = null,
       onOpenInsurerInfo = null,
       onOpenPlanInfo = null,
       onSignOut = null,
       createPolicyRepository = null;
 
+  final String profileName;
+  final Future<Uint8List?>? profilePhoto;
   final VoidCallback? onOpenProfile;
   final VoidCallback? onOpenInsurerInfo;
   final VoidCallback? onOpenPlanInfo;
@@ -33,14 +43,28 @@ class PortfolioScreen extends StatefulWidget {
   State<PortfolioScreen> createState() => _PortfolioScreenState();
 }
 
+enum _PolicyFormSource { newDraftButton, emptyStateButton, savedDraft }
+
 class _PortfolioScreenState extends State<PortfolioScreen> {
   int _tab = 0;
+  int _dueDays = 15;
   bool _isSigningOut = false;
-  bool _isOpeningPolicyForm = false;
+  ({_PolicyFormSource source, String? draftId})? _openingPolicyForm;
+  String? _openingPolicyId;
+  String? _deletingDraftId;
+  int _policyListRevision = 0;
   late final _policyRepository = widget.createPolicyRepository!();
   Future<List<Map<String, dynamic>>>? _drafts;
 
-  static final _appBarDecoration = appEdgeFade(appThemeColor);
+  bool get _isOpeningPolicyScreen =>
+      _openingPolicyForm != null || _openingPolicyId != null;
+  bool get _isDraftActionPending =>
+      _isOpeningPolicyScreen || _deletingDraftId != null;
+
+  static const _newDraftProgress = CircularProgressIndicator(
+    strokeWidth: 2,
+    semanticsLabel: 'Loading new draft',
+  );
 
   @override
   void didUpdateWidget(PortfolioScreen oldWidget) {
@@ -72,9 +96,6 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   Future<List<Map<String, dynamic>>> _loadDrafts() async =>
       _policyRepository.listDrafts();
 
-  Future<List<ActivePolicy>> _loadActivePolicies() async =>
-      _policyRepository.listActive();
-
   void _selectTab(int index) {
     setState(() {
       _tab = index;
@@ -84,24 +105,29 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     });
   }
 
-  Future<void> _openPolicyForm([Map<String, dynamic>? draft]) async {
-    if (_isOpeningPolicyForm) return;
-    setState(() => _isOpeningPolicyForm = true);
+  Future<void> _openPolicyForm(
+    _PolicyFormSource source, [
+    Map<String, dynamic>? draft,
+  ]) async {
+    if (_isDraftActionPending) return;
 
     try {
+      final draftId = draft == null ? null : draft['id'] as String;
+      setState(() => _openingPolicyForm = (source: source, draftId: draftId));
+
       final repository = _policyRepository;
       final options = await repository.loadOptions();
       if (!mounted) return;
 
-      final id = draft == null
-          ? PolicyRepository.newId()
-          : draft['id'] as String;
+      final id = draftId ?? PolicyRepository.newId();
 
       final saved = await Navigator.of(context).push<PolicySaveMode>(
         MaterialPageRoute(
           builder: (_) => PolicyFormScreen(
             initialData: draft,
             options: options,
+            loadPolicyholders: repository.listPolicyholders,
+            createPolicyholder: repository.createPolicyholder,
             onSave: (data, mode) => repository.save(id, data, mode),
           ),
         ),
@@ -134,40 +160,123 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         _showMessage('Could not load the policy form: $e');
       }
     } finally {
-      if (mounted) setState(() => _isOpeningPolicyForm = false);
+      if (mounted) setState(() => _openingPolicyForm = null);
     }
   }
 
-  Future<void> _openPolicyDetail(ActivePolicy policy) async {
-    final details = await _policyRepository.getActivePolicyDetails(policy.policyNumber);
-    if (!mounted) return;
-    if (details == null) {
-      _showMessage('Could not load policy details.');
-      return;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PolicyDetailScreen(policy: details),
+  Future<void> _deleteDraft(String id, String title) async {
+    if (_isDraftActionPending) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Delete draft?'),
+        content: Text('The draft “$title” will be permanently deleted.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
       ),
     );
+    if (!mounted || confirmed != true || _isDraftActionPending) return;
+
+    setState(() => _deletingDraftId = id);
+    final bool deleted;
+    try {
+      deleted = await _policyRepository.deleteDraft(id);
+    } catch (_) {
+      if (mounted) _showMessage('Could not delete the draft. Try again.');
+      return;
+    } finally {
+      if (mounted) setState(() => _deletingDraftId = null);
+    }
+    if (!mounted) return;
+    setState(() {
+      _drafts = _loadDrafts();
+    });
+    _showMessage(
+      deleted ? 'Draft deleted.' : 'This draft is no longer available.',
+    );
+  }
+
+  Future<bool> _setPolicyArchived(String policyId, bool archived) async {
+    final changed = await _policyRepository.setPolicyArchived(
+      policyId,
+      archived: archived,
+    );
+    if (changed && mounted) {
+      setState(() => _policyListRevision++);
+      _showMessage(archived ? 'Policy archived.' : 'Policy restored.');
+    }
+    return changed;
+  }
+
+  Future<void> _openPolicyDetail(String policyId, bool archived) async {
+    if (_isOpeningPolicyScreen) return;
+    setState(() => _openingPolicyId = policyId);
+    try {
+      final details = await (archived
+          ? _policyRepository.getArchivedPolicyDetails(policyId)
+          : _policyRepository.getActivePolicyDetails(policyId));
+      if (!mounted) return;
+      if (details == null) {
+        _showMessage('Could not load policy details (null returned).');
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PolicyDetailScreen(
+            policy: details,
+            onSetArchived: (archived) => _setPolicyArchived(policyId, archived),
+          ),
+        ),
+      );
+    } catch (e, stackTrace) {
+      if (!mounted) return;
+      _showMessage('Error loading policy details: $e');
+      print('Error in _openPolicyDetail: $e');
+      print('StackTrace: $stackTrace');
+    } finally {
+      if (mounted) setState(() => _openingPolicyId = null);
+    }
   }
 
   Widget _buildTabBody(int tabIndex) {
     switch (tabIndex) {
       case 1:
-        return _ActivePoliciesTab(
-          loadPolicies: _loadActivePolicies,
-          onOpenDetail: _openPolicyDetail,
+      case 3:
+        final archived = tabIndex == 3;
+        return _SavedPoliciesTab(
+          key: ValueKey((archived, _policyListRevision)),
+          archived: archived,
+          loadPolicies: archived
+              ? _policyRepository.listArchived
+              : _policyRepository.listActive,
+          onOpenDetail: _isOpeningPolicyScreen
+              ? null
+              : (policy) => _openPolicyDetail(policy.id, archived),
+          openingPolicyId: _openingPolicyId,
         );
       case 2:
         return _buildDrafts();
       default:
-        return const Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'No premiums due in the next 15 days.',
-            textAlign: TextAlign.center,
-          ),
+        return UpcomingDuesTab(
+          days: _dueDays,
+          policyRevision: _policyListRevision,
+          repository: _policyRepository,
+          openingPolicyId: _openingPolicyId,
+          onOpenDetail: _isOpeningPolicyScreen
+              ? null
+              : (id) => _openPolicyDetail(id, false),
         );
     }
   }
@@ -187,27 +296,62 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             children: [
               const Text('Could not load drafts.'),
               TextButton(
-                onPressed: () => setState(() => _drafts = _loadDrafts()),
+                onPressed: () => setState(() {
+                  _drafts = _loadDrafts();
+                }),
                 child: const Text('Retry'),
               ),
             ],
           );
         }
         final drafts = snapshot.requireData;
-        if (drafts.isEmpty) return _buildDraftsEmptyState();
+        if (drafts.isEmpty) return _buildDraftsEmptyState(context);
 
+        final openingDraftId = _openingPolicyForm?.draftId;
         return ListView.builder(
           itemCount: drafts.length,
           itemBuilder: (context, index) {
             final draft = drafts[index];
+            final id = draft['id'] as String;
             final title =
                 draft['policy_number'] as String? ??
                 draft['plan_name_as_printed'] as String? ??
                 'Untitled draft';
             return ListTile(
               title: Text(title),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _isOpeningPolicyForm ? null : () => _openPolicyForm(draft),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Delete draft $title',
+                    onPressed: _isDraftActionPending
+                        ? null
+                        : () => _deleteDraft(id, title),
+                    icon: _deletingDraftId == id
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              semanticsLabel: 'Deleting draft',
+                            ),
+                          )
+                        : const Icon(Icons.delete_outline),
+                  ),
+                  if (openingDraftId == id)
+                    const SizedBox.square(
+                      dimension: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: 'Loading draft',
+                      ),
+                    )
+                  else
+                    const Icon(Icons.chevron_right),
+                ],
+              ),
+              onTap: _isDraftActionPending
+                  ? null
+                  : () => _openPolicyForm(_PolicyFormSource.savedDraft, draft),
             );
           },
         );
@@ -215,9 +359,14 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     );
   }
 
-  Widget _buildDraftsEmptyState() {
-    return Padding(
-      padding: const EdgeInsets.all(24),
+  Widget _buildDraftsEmptyState(BuildContext context) {
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        24,
+        24,
+        24,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         spacing: 24,
@@ -235,8 +384,13 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             ),
           ),
           FilledButton.icon(
-            onPressed: _isOpeningPolicyForm ? null : _openPolicyForm,
-            icon: const Icon(Icons.add),
+            onPressed: _isDraftActionPending
+                ? null
+                : () => _openPolicyForm(_PolicyFormSource.emptyStateButton),
+            icon:
+                _openingPolicyForm?.source == _PolicyFormSource.emptyStateButton
+                ? const SizedBox.square(dimension: 18, child: _newDraftProgress)
+                : const Icon(Icons.add),
             label: const Text('Create new draft'),
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -250,80 +404,50 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final openProfile = widget.onOpenProfile;
-    final openInsurerInfo = widget.onOpenInsurerInfo;
-    final openPlanInfo = widget.onOpenPlanInfo;
     final hasSession = widget.onSignOut != null;
     final canSignOut = hasSession && !_isSigningOut;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          appName,
-          style: TextStyle(fontWeight: FontWeight.w600),
-        ),
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        scrolledUnderElevation: 0,
-        flexibleSpace: DecoratedBox(decoration: _appBarDecoration),
-        systemOverlayStyle: const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.dark,
-          statusBarBrightness: Brightness.light,
-        ),
-      ),
-      drawer: Drawer(
-        child: SafeArea(
-          child: Builder(
-            builder: (context) => ListView(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.person_outline),
-                  title: const Text('Profile'),
-                  enabled: openProfile != null,
-                  onTap: openProfile == null
-                      ? null
-                      : () {
-                          Scaffold.of(context).closeDrawer();
-                          openProfile();
-                        },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.business_outlined),
-                  title: const Text('Insurer Info'),
-                  enabled: openInsurerInfo != null,
-                  onTap: openInsurerInfo == null
-                      ? null
-                      : () {
-                          Scaffold.of(context).closeDrawer();
-                          openInsurerInfo();
-                        },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.description_outlined),
-                  title: const Text('Plan Info'),
-                  enabled: openPlanInfo != null,
-                  onTap: openPlanInfo == null
-                      ? null
-                      : () {
-                          Scaffold.of(context).closeDrawer();
-                          openPlanInfo();
-                        },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.logout),
-                  title: const Text('Sign out'),
-                  enabled: canSignOut,
-                  onTap: canSignOut
-                      ? () {
-                          Scaffold.of(context).closeDrawer();
-                          _signOut();
-                        }
-                      : null,
-                ),
+      extendBody: true,
+      appBar: PageHeader(
+        title: PortfolioNavigationBar.destinations[_tab].label,
+        actions: [
+          if (hasSession && _tab == 0)
+            PopupMenuButton<int>(
+              tooltip: 'Filter upcoming dues ($_dueDays days selected)',
+              icon: const Icon(Icons.filter_list),
+              onSelected: (days) => setState(() => _dueDays = days),
+              itemBuilder: (_) => [
+                for (final days in [15, 7])
+                  CheckedPopupMenuItem(
+                    value: days,
+                    checked: _dueDays == days,
+                    child: Text('Due in $days days'),
+                  ),
               ],
             ),
-          ),
-        ),
+          if (hasSession && _tab == 2)
+            IconButton(
+              tooltip: 'New Draft',
+              onPressed: _isDraftActionPending
+                  ? null
+                  : () => _openPolicyForm(_PolicyFormSource.newDraftButton),
+              icon:
+                  _openingPolicyForm?.source == _PolicyFormSource.newDraftButton
+                  ? const SizedBox.square(
+                      dimension: 22,
+                      child: _newDraftProgress,
+                    )
+                  : const Icon(Icons.add),
+            ),
+        ],
+      ),
+      drawer: PortfolioDrawer(
+        profileName: widget.profileName,
+        profilePhoto: widget.profilePhoto,
+        onOpenProfile: widget.onOpenProfile,
+        onOpenInsurers: widget.onOpenInsurerInfo,
+        onOpenPlans: widget.onOpenPlanInfo,
+        onSignOut: canSignOut ? _signOut : null,
       ),
       body: Center(
         child: hasSession
@@ -332,46 +456,33 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                 semanticsLabel: 'Restoring session',
               ),
       ),
-      floatingActionButton: hasSession && _tab == 2
-          ? FloatingActionButton.extended(
-              onPressed: _isOpeningPolicyForm ? null : _openPolicyForm,
-              icon: const Icon(Icons.add),
-              label: const Text('New Draft'),
-            )
-          : null,
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: PortfolioNavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: _selectTab,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.calendar_today_outlined),
-            label: 'Upcoming Dues',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.policy_outlined),
-            label: 'Active',
-          ),
-          NavigationDestination(icon: Icon(Icons.edit_note), label: 'Drafts'),
-        ],
+        onSelected: _selectTab,
       ),
     );
   }
 }
 
-class _ActivePoliciesTab extends StatefulWidget {
-  const _ActivePoliciesTab({
+class _SavedPoliciesTab extends StatefulWidget {
+  const _SavedPoliciesTab({
+    super.key,
+    required this.archived,
     required this.loadPolicies,
     required this.onOpenDetail,
+    required this.openingPolicyId,
   });
 
+  final bool archived;
   final Future<List<ActivePolicy>> Function() loadPolicies;
-  final void Function(ActivePolicy) onOpenDetail;
+  final void Function(ActivePolicy)? onOpenDetail;
+  final String? openingPolicyId;
 
   @override
-  State<_ActivePoliciesTab> createState() => _ActivePoliciesTabState();
+  State<_SavedPoliciesTab> createState() => _SavedPoliciesTabState();
 }
 
-class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
+class _SavedPoliciesTabState extends State<_SavedPoliciesTab> {
   late Future<List<ActivePolicy>> _policies;
 
   @override
@@ -382,22 +493,25 @@ class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
 
   @override
   Widget build(BuildContext context) {
+    final openDetail = widget.onOpenDetail;
+    final statusLabel = widget.archived ? 'archived' : 'active';
     return FutureBuilder(
       future: _policies,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const CircularProgressIndicator(
-            semanticsLabel: 'Loading active policies',
+          return CircularProgressIndicator(
+            semanticsLabel: 'Loading $statusLabel policies',
           );
         }
         if (snapshot.hasError) {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Could not load active policies.'),
+              Text('Could not load $statusLabel policies.'),
               TextButton(
-                onPressed: () =>
-                    setState(() => _policies = widget.loadPolicies()),
+                onPressed: () => setState(() {
+                  _policies = widget.loadPolicies();
+                }),
                 child: const Text('Retry'),
               ),
             ],
@@ -406,14 +520,17 @@ class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
 
         final policies = snapshot.requireData;
         if (policies.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('No active policies yet.', textAlign: TextAlign.center),
+          return Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'No $statusLabel policies yet.',
+              textAlign: TextAlign.center,
+            ),
           );
         }
 
         return ListView.builder(
-          key: const PageStorageKey('active-policies'),
+          key: PageStorageKey('$statusLabel-policies'),
           itemCount: policies.length,
           itemBuilder: (context, index) {
             final policy = policies[index];
@@ -424,7 +541,7 @@ class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
             return Card(
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: InkWell(
-                onTap: () => widget.onOpenDetail(policy),
+                onTap: openDetail == null ? null : () => openDetail(policy),
                 borderRadius: BorderRadius.circular(12),
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -442,21 +559,35 @@ class _ActivePoliciesTabState extends State<_ActivePoliciesTab> {
                         const SizedBox(height: 8),
                         Text(
                           details,
-                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                            fontSize: 16,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+                          style: Theme.of(context).textTheme.bodyLarge
+                              ?.copyWith(
+                                fontSize: 16,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
                         ),
                       ],
                       const SizedBox(height: 8),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          Icon(
-                            Icons.chevron_right,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            size: 20,
-                          ),
+                          if (policy.id == widget.openingPolicyId)
+                            const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                semanticsLabel: 'Loading policy details',
+                              ),
+                            )
+                          else
+                            Icon(
+                              Icons.chevron_right,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                              size: 20,
+                            ),
                         ],
                       ),
                     ],

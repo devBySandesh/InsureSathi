@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:insure_sathi/app/insure_sathi_app.dart';
 import 'package:insure_sathi/features/auth/auth_repository.dart';
 import 'package:insure_sathi/features/insurers/insurer_repository.dart';
+import 'package:insure_sathi/features/portfolio/policy_repository.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -139,14 +140,20 @@ Future<void> _openInsurerInfo(
     InsureSathiApp(
       initializeAuth: () async => _SignedInAuthRepository(),
       createInsurerRepository: () => repository,
+      createPolicyRepository: _EmptyDueRepository.new,
     ),
   );
   await tester.pumpAndSettle();
   await tester.tap(find.byType(DrawerButton));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(ListTile, 'Insurer Info'));
+  await tester.tap(find.widgetWithText(ListTile, 'Insurers'));
   await tester.pumpAndSettle();
   expect(find.widgetWithText(AppBar, 'Insurer Info'), findsOneWidget);
+}
+
+class _EmptyDueRepository extends Fake implements PolicyRepository {
+  @override
+  Future<List<PremiumDue>> listUpcomingDues(int days) async => const [];
 }
 
 class _SignedInAuthRepository extends Fake implements AuthRepository {

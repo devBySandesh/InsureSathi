@@ -1,9 +1,10 @@
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phone_form_field/phone_form_field.dart';
+import 'package:phone_form_field/phone_form_field.dart' show IsoCode;
 
 import '../../app/app_branding.dart';
+import '../../app/phone_input.dart';
 import 'account_controller.dart';
 import 'auth_repository.dart';
 
@@ -34,7 +35,7 @@ class AccountForm extends StatefulWidget {
 }
 
 class _AccountFormState extends State<AccountForm> {
-  static const _ink = Color(0xFF16181B);
+  static const _ink = appTextColor;
   static const _muted = Color(0xFF696C71);
   static const _border = Color(0xFFE8E9EB);
   static const _bodyStyle = TextStyle(
@@ -50,8 +51,6 @@ class _AccountFormState extends State<AccountForm> {
     r'\p{L}(?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?$',
     unicode: true,
   );
-  static final _phonePattern = RegExp(r'^\+?[0-9 .()-]+$');
-
   late final _accountController = AccountController(widget.authRepository);
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
@@ -86,7 +85,11 @@ class _AccountFormState extends State<AccountForm> {
     final password = _passwordController.text;
     final fullName = _nameController.text.trim();
     final phone =
-        _parsePhone(_phoneController.text.trim())?.international ?? '';
+        parseContactPhone(
+          _phoneController.text,
+          selectedCountry: _phoneCountry,
+        )?.international ??
+        '';
 
     setState(() {
       _isSubmitting = true;
@@ -162,7 +165,7 @@ class _AccountFormState extends State<AccountForm> {
         systemNavigationBarColor: Colors.transparent,
       ),
       child: ColoredBox(
-        color: Colors.white,
+        color: appBackgroundColor,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -203,7 +206,7 @@ class _AccountFormState extends State<AccountForm> {
     );
     const buttonSize = Size.fromHeight(52);
     final secondaryButtonStyle = TextButton.styleFrom(
-      foregroundColor: _ink,
+      foregroundColor: widget.themeColor,
       disabledForegroundColor: _ink,
       textStyle: buttonTextStyle,
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -270,21 +273,15 @@ class _AccountFormState extends State<AccountForm> {
           _accountField(
             fieldKey: _phoneFieldKey,
             hint: 'Phone number (optional)',
-            prefixIcon: CountryButton(
-              isoCode: _phoneCountry,
-              onTap: _isBusy ? null : () => _selectPhoneCountry(context),
-              enabled: !_isBusy,
-              flagSize: 18,
-              padding: const EdgeInsets.only(left: 14, right: 8),
+            prefixIcon: PhoneCountryButton(
+              country: _phoneCountry,
+              onChanged: _isBusy ? null : _setPhoneCountry,
               textStyle: _bodyStyle.copyWith(color: _ink),
-              suffix: const SizedBox(
-                height: 30,
-                child: VerticalDivider(width: 1, color: _border),
-              ),
+              dividerColor: _border,
             ),
             keyboardType: TextInputType.phone,
             controller: _phoneController,
-            validator: _validatePhone,
+            validator: (value) => validateOptionalPhone(value, _phoneCountry),
           ),
           const SizedBox(height: 10),
         ],
@@ -319,11 +316,7 @@ class _AccountFormState extends State<AccountForm> {
         DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: buttonShape.borderRadius,
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF2B3036), Color(0xFF101012)],
-            ),
+            color: widget.themeColor,
             boxShadow: const [
               BoxShadow(
                 color: Color(0x38000000),
@@ -371,7 +364,7 @@ class _AccountFormState extends State<AccountForm> {
           children: [
             Divider(height: 1, color: _border),
             ColoredBox(
-              color: Colors.white,
+              color: appBackgroundColor,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 22),
                 child: Text('or', textAlign: TextAlign.center),
@@ -462,7 +455,7 @@ class _AccountFormState extends State<AccountForm> {
         smartQuotesType: isPassword ? SmartQuotesType.disabled : null,
         autocorrect: false,
         enableSuggestions: false,
-        cursorColor: _ink,
+        cursorColor: widget.themeColor,
         style: _bodyStyle.copyWith(color: _ink),
         decoration: InputDecoration(
           hintText: hint,
@@ -477,7 +470,7 @@ class _AccountFormState extends State<AccountForm> {
           border: border,
           enabledBorder: border,
           focusedBorder: border.copyWith(
-            borderSide: const BorderSide(color: _muted),
+            borderSide: BorderSide(color: widget.themeColor),
           ),
           errorMaxLines: 3,
           prefixIconConstraints: const BoxConstraints(minHeight: 56),
@@ -526,39 +519,9 @@ class _AccountFormState extends State<AccountForm> {
     );
   }
 
-  Future<void> _selectPhoneCountry(BuildContext context) async {
-    final country = await const CountrySelectorNavigator.page(
-      sortCountries: true,
-    ).show(context);
-    if (!mounted || country == null || country == _phoneCountry) {
-      return;
-    }
-
+  void _setPhoneCountry(IsoCode country) {
     setState(() => _phoneCountry = country);
     _phoneFieldKey.currentState?.validate();
-  }
-
-  PhoneNumber? _parsePhone(String input) {
-    if (!_phonePattern.hasMatch(input)) return null;
-
-    try {
-      final parsed = PhoneNumber.parse(input, callerCountry: _phoneCountry);
-      final selected = PhoneNumber(isoCode: _phoneCountry, nsn: parsed.nsn);
-      return parsed.countryCode == selected.countryCode ? selected : null;
-    } on Exception {
-      return null;
-    }
-  }
-
-  String? _validatePhone(String? value) {
-    final input = value?.trim() ?? '';
-    if (input.isEmpty) return null;
-
-    final number = _parsePhone(input);
-    if (number != null && !number.isValidLength()) {
-      return 'Enter a valid phone number';
-    }
-    return number?.isValid() == true ? null : 'Enter a valid phone number';
   }
 
   static String? _validateName(String? value) {

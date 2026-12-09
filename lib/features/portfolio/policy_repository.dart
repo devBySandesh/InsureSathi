@@ -22,32 +22,127 @@ class PolicyDraftOptions {
   final List<PolicyPlanOption> plans;
 }
 
+class Policyholder {
+  const Policyholder({
+    required this.id,
+    required this.name,
+    this.phone,
+    this.email,
+  });
+
+  Policyholder.fromRow(Map<String, dynamic> row)
+    : id = row['id'] as String,
+      name = row['full_name'] as String,
+      phone = row['phone'] as String?,
+      email = row['email'] as String?;
+
+  final String id;
+  final String name;
+  final String? phone;
+  final String? email;
+
+  String? get contact => (phone?.trim().isNotEmpty ?? false) ? phone : email;
+}
+
 class ActivePolicy {
   const ActivePolicy({
+    required this.id,
     required this.policyNumber,
     this.policyholderName,
     this.insurerName,
   });
 
   ActivePolicy.fromRow(Map<String, dynamic> row)
-    : policyNumber = row['policy_number'] as String,
+    : id = row['id'] as String,
+      policyNumber = row['policy_number'] as String,
       policyholderName =
           (row['policyholders'] as Map<String, dynamic>?)?['full_name']
               as String?,
       insurerName =
           (row['insurers'] as Map<String, dynamic>?)?['name'] as String?;
 
+  final String id;
   final String policyNumber;
   final String? policyholderName;
   final String? insurerName;
 }
+
+class PremiumDue {
+  const PremiumDue({
+    required this.policyId,
+    required this.dueOn,
+    this.policyNumber,
+    this.policyholderName,
+    this.totalInr,
+  });
+
+  PremiumDue.fromRow(Map<String, dynamic> row)
+    : policyId = row['id'] as String,
+      dueOn = DateTime.parse('${row['due_on']}T00:00:00Z'),
+      policyNumber = row['policy_number'] as String?,
+      policyholderName = row['policyholder_name'] as String?,
+      totalInr = row['total_inr'] as String?;
+
+  final String policyId;
+  final DateTime dueOn;
+  final String? policyNumber;
+  final String? policyholderName;
+  final String? totalInr;
+
+  bool get canRecordPayment =>
+      (policyNumber?.trim().isNotEmpty ?? false) && totalInr != null;
+}
+
+enum PremiumPaymentResult { recorded, alreadyRecorded, stale, unavailable }
 
 class PolicyRepository {
   const PolicyRepository(this._client);
 
   final SupabaseClient _client;
 
-  Future<List<ActivePolicy>> listActive() async {
+  Future<List<ActivePolicy>> listActive() => _listPolicies('approved');
+
+  Future<List<ActivePolicy>> listArchived() => _listPolicies('archived');
+
+  Future<List<PremiumDue>> listUpcomingDues(int days) async {
+    final dues = <PremiumDue>[];
+    String? afterId;
+    while (true) {
+      final page = await _client.rpc<PostgrestList>(
+        'list_upcoming_premium_dues',
+        params: {'p_days': days, 'p_after_id': afterId},
+      );
+      if (page.isEmpty) break;
+      dues.addAll(page.map(PremiumDue.fromRow));
+      afterId = dues.last.policyId;
+    }
+    return dues..sort((left, right) {
+      final dueOrder = left.dueOn.compareTo(right.dueOn);
+      return dueOrder == 0
+          ? left.policyId.compareTo(right.policyId)
+          : dueOrder;
+    });
+  }
+
+  Future<PremiumPaymentResult> markPremiumPaid(PremiumDue due) async {
+    final result = await _client.rpc<String>(
+      'mark_premium_paid',
+      params: {
+        'p_policy_id': due.policyId,
+        'p_due_on': due.dueOn.toIso8601String().split('T').first,
+        'p_expected_total_inr': due.totalInr,
+      },
+    );
+    return switch (result) {
+      'recorded' => PremiumPaymentResult.recorded,
+      'already_recorded' => PremiumPaymentResult.alreadyRecorded,
+      'stale' => PremiumPaymentResult.stale,
+      'unavailable' => PremiumPaymentResult.unavailable,
+      _ => throw StateError('Unexpected premium payment result'),
+    };
+  }
+
+  Future<List<ActivePolicy>> _listPolicies(String status) async {
     final rows = await _readAll(
       _client
           .from('policies')
@@ -55,69 +150,119 @@ class PolicyRepository {
             id, policy_number, insurers(name),
             policyholders!policies_policyholder_same_advisor(full_name)
           ''')
-          .eq('record_status', 'approved'),
+          .eq('record_status', status),
     );
     return rows.map(ActivePolicy.fromRow).toList()
       ..sort((a, b) => a.policyNumber.compareTo(b.policyNumber));
   }
 
-  /// Loads a single active policy with all its details.
-  Future<Map<String, dynamic>?> getActivePolicyDetails(String policyId) async {
+  Future<Map<String, dynamic>?> getActivePolicyDetails(String policyId) =>
+      _getPolicyDetails(policyId, 'approved');
+
+  Future<Map<String, dynamic>?> getArchivedPolicyDetails(String policyId) =>
+      _getPolicyDetails(policyId, 'archived');
+
+  Future<bool> setPolicyArchived(String id, {required bool archived}) =>
+      _client.rpc<bool>(
+        'set_policy_archived',
+        params: {'p_policy_id': id, 'p_archived': archived},
+      );
+
+  Future<Map<String, dynamic>?> _getPolicyDetails(
+    String policyId,
+    String status,
+  ) async {
+    // Fetch policy with joins that work (noting that some tables need separate queries)
     final rows = await _readAll(
       _client
           .from('policies')
           .select('''
             id, policy_number, insurance_type, insurer_id, plan_id, plan_name_as_printed,
             coverage_start_date, coverage_end_date, installment_premium_inr, premium_frequency,
-            next_premium_due_date, record_status,
+            next_premium_due_date:upcoming_premium_due_date, premium_installment_total_inr, record_status,
             insurers!policies_insurer_id_fkey(id, name, website_url, logo_url),
-            insurance_plans!policies_plan_id_fkey(id, name, plan_code, insurer_id),
             policyholders!policies_policyholder_same_advisor(
               id, full_name, date_of_birth, phone, email, address),
-            life_policy_details(
-              basic_sum_assured_inr, proposal_date, maturity_date,
-              policy_term_months, premium_paying_term_months),
             policy_nominees(id, full_name, relationship, date_of_birth, share_percent),
             policy_riders(id, name, coverage_start_date, installment_premium_inr)
           ''')
           .eq('id', policyId)
-          .eq('record_status', 'approved'),
+          .eq('record_status', status),
     );
 
     if (rows.isEmpty) return null;
-    return _policyDetailFromRow(rows.first);
+
+    final policy = rows.first;
+
+    // Fetch plan separately since composite FK doesn't work with PostgREST
+    final planId = policy['plan_id'] as String?;
+    final insurerId = policy['insurer_id'] as String?;
+    Map<String, dynamic>? plan;
+    if (planId != null && insurerId != null) {
+      final planRows = await _readAll(
+        _client
+            .from('insurance_plans')
+            .select('id, name, plan_code, insurer_id')
+            .eq('id', planId)
+            .eq('insurer_id', insurerId),
+      );
+      if (planRows.isNotEmpty) {
+        plan = planRows.first;
+      }
+    }
+
+    // Fetch life policy details separately (life_policy_details uses policy_id as primary key)
+    Map<String, dynamic>? lifeDetails;
+    if (policy['insurance_type'] == 'life') {
+      try {
+        final lifeRow = await _client
+            .from('life_policy_details')
+            .select('''
+              basic_sum_assured_inr, proposal_date, maturity_date,
+              policy_term_months, premium_paying_term_months
+            ''')
+            .eq('policy_id', policyId)
+            .single();
+        lifeDetails = Map<String, dynamic>.from(lifeRow);
+      } catch (e) {
+        // No life policy details found or other error
+      }
+    }
+
+    return _policyDetailFromRow(policy, plan, lifeDetails);
   }
 
-  static Map<String, dynamic> _policyDetailFromRow(Map<String, dynamic> row) {
+  static Map<String, dynamic> _policyDetailFromRow(
+    Map<String, dynamic> row, [
+    Map<String, dynamic>? plan,
+    Map<String, dynamic>? lifeDetails,
+  ]) {
     final holder = row['policyholders'] as Map<String, dynamic>?;
-    final nominees = (row['policy_nominees'] as List).cast<Map<String, dynamic>>()
-      ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
+    final nominees =
+        (row['policy_nominees'] as List).cast<Map<String, dynamic>>()
+          ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
     final riders = (row['policy_riders'] as List).cast<Map<String, dynamic>>()
       ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
-    final lifeDetails = row['life_policy_details'] as Map<String, dynamic>?;
     final insurer = row['insurers'] as Map<String, dynamic>?;
-    final plan = row['insurance_plans'] as Map<String, dynamic>?;
 
     return {
-      ...row,
-      'policyholder_name': holder?['full_name'],
-      'policyholder_dob': holder?['date_of_birth'],
-      'policyholder_phone': holder?['phone'],
-      'policyholder_email': holder?['email'],
-      'policyholder_address': holder?['address'],
-      'policyholder_id': holder?['id'],
-      'nominees': nominees,
-      'riders': riders,
-      'life_policy_details': lifeDetails,
-      'insurer': insurer,
-      'plan': plan,
-    }
+        ...row,
+        'policyholder_name': holder?['full_name'],
+        'policyholder_dob': holder?['date_of_birth'],
+        'policyholder_phone': holder?['phone'],
+        'policyholder_email': holder?['email'],
+        'policyholder_address': holder?['address'],
+        'policyholder_id': holder?['id'],
+        'nominees': nominees,
+        'riders': riders,
+        'life_policy_details': lifeDetails,
+        'insurer': insurer,
+        'plan': plan,
+      }
       ..remove('policyholders')
       ..remove('policy_nominees')
       ..remove('policy_riders')
-      ..remove('life_policy_details')
-      ..remove('insurers')
-      ..remove('insurance_plans');
+      ..remove('insurers');
   }
 
   Future<PolicyDraftOptions> loadOptions() async {
@@ -146,29 +291,98 @@ class PolicyRepository {
     );
   }
 
-  Future<List<Map<String, dynamic>>> listDrafts() async {
+  Future<List<Policyholder>> listPolicyholders() async {
     final rows = await _readAll(
-      _client
-          .from('policies')
-          .select('''
+      _client.rpc<PostgrestList>('list_agent_policyholders'),
+    );
+    return rows.map(Policyholder.fromRow).toList()..sort((left, right) {
+      final nameOrder = left.name.toLowerCase().compareTo(
+        right.name.toLowerCase(),
+      );
+      return nameOrder == 0 ? left.id.compareTo(right.id) : nameOrder;
+    });
+  }
+
+  Future<Policyholder> createPolicyholder(
+    String id,
+    Map<String, String> details,
+  ) async {
+    final row = await _client.rpc<Map<String, dynamic>>(
+      'create_policyholder',
+      params: {'p_holder_id': id, 'p_details': details},
+    );
+    return Policyholder.fromRow(row);
+  }
+
+  Future<List<Map<String, dynamic>>> listDrafts() async {
+    final (rows, agent) = await (
+      _readAll(
+        _client
+            .from('policies')
+            .select('''
             id, policy_number, insurance_type, insurer_id, plan_id, draft_form_data,
             plan_name_as_printed, coverage_start_date, coverage_end_date,
             installment_premium_inr, premium_frequency, next_premium_due_date,
-            policyholder_id,
+            policyholder_id, agent_id,
             policyholders!policies_policyholder_same_advisor(
-              full_name, date_of_birth, phone, email, address),
+              id, agent_id, full_name, date_of_birth, phone, email, address),
             life_policy_details(basic_sum_assured_inr,
               proposal_date, maturity_date, policy_term_months,
               premium_paying_term_months),
             policy_nominees(id, full_name, relationship, date_of_birth, position)
           ''')
-          .eq('record_status', 'draft'),
-    );
-    return rows.map(_draftFromRow).toList();
+            .eq('record_status', 'draft'),
+      ),
+      _client.from('agents').select('id').maybeSingle(),
+    ).wait;
+    return rows.map((row) => _draftFromRow(row, agent?['id'])).toList();
   }
 
-  static Map<String, dynamic> _draftFromRow(Map<String, dynamic> row) {
+  Future<bool> deleteDraft(String id) async =>
+      _client.rpc<bool>('delete_policy_draft', params: {'p_policy_id': id});
+
+  static Map<String, dynamic> _draftFromRow(
+    Map<String, dynamic> row,
+    Object? agentId,
+  ) {
     final holder = row['policyholders'] as Map<String, dynamic>?;
+    final draft = row['draft_form_data'] as Map<String, dynamic>? ?? const {};
+    const holderFields = {
+      'policyholder_name': 'full_name',
+      'policyholder_dob': 'date_of_birth',
+      'policyholder_phone': 'phone',
+      'policyholder_email': 'email',
+      'policyholder_address': 'address',
+    };
+    String detail(Object? value) => value?.toString().trim() ?? '';
+    final hasInlineDetails = holderFields.keys.any(
+      (key) => detail(draft[key]).isNotEmpty,
+    );
+    final hasInlineEdits =
+        hasInlineDetails &&
+        holderFields.entries.any(
+          (field) =>
+              draft.containsKey(field.key) &&
+              detail(draft[field.key]) != detail(holder?[field.value]),
+        );
+    final selected =
+        holder != null &&
+            agentId != null &&
+            holder['agent_id'] == agentId &&
+            (row['agent_id'] == null || row['agent_id'] == agentId) &&
+            !hasInlineEdits
+        ? Policyholder.fromRow(holder)
+        : null;
+    final prefill = <String, String>{};
+    if (selected == null && (holder != null || hasInlineDetails)) {
+      for (final field in holderFields.entries) {
+        prefill[field.key] = detail(
+          hasInlineDetails && draft.containsKey(field.key)
+              ? draft[field.key]
+              : holder?[field.value],
+        );
+      }
+    }
     final nominees =
         (row['policy_nominees'] as List).cast<Map<String, dynamic>>()
           ..sort((a, b) {
@@ -182,13 +396,11 @@ class PolicyRepository {
     return {
         ...row,
         ...?row['life_policy_details'] as Map<String, dynamic>?,
-        'policyholder_name': holder?['full_name'],
-        'policyholder_dob': holder?['date_of_birth'],
-        'policyholder_phone': holder?['phone'],
-        'policyholder_email': holder?['email'],
-        'policyholder_address': holder?['address'],
         'policy_nominees': nominees,
-        ...?row['draft_form_data'] as Map<String, dynamic>?,
+        ...draft,
+        'policyholder_id': row['policyholder_id'],
+        'selected_policyholder': selected,
+        'policyholder_prefill': prefill,
         'id': row['id'],
       }
       ..remove('draft_form_data')
@@ -201,14 +413,21 @@ class PolicyRepository {
     Map<String, dynamic> data,
     PolicySaveMode mode,
   ) async {
+    final form = Map<String, dynamic>.of(data);
+    final riders = form.remove('policy_riders') ?? const [];
     final savedId = switch (mode) {
       PolicySaveMode.draft => await _client.rpc<String>(
         'save_policy_form_draft',
-        params: {'p_policy_id': id, 'p_form_data': data},
+        params: {'p_policy_id': id, 'p_form_data': form, 'p_riders': riders},
       ),
       PolicySaveMode.approved => await _client.rpc<String>(
         'approve_policy',
-        params: {'p_policy_id': id, 'p_data': data},
+        params: {
+          'p_policy_id': id,
+          'p_data': form..remove('premium_due_day'),
+          'p_riders': riders,
+          'p_premium_due_day': data['premium_due_day'],
+        },
       ),
     };
     return savedId == id;

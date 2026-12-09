@@ -1,8 +1,77 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/page_header.dart';
 import 'policy_repository.dart';
+import 'policyholder_picker.dart';
+
+/// Formats numbers according to the Indian numbering system (lakhs, crores).
+/// Example: 100000 → 1,00,000 | 10000000 → 1,00,00,000
+class IndianNumberFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    // Allow deletion/clearing
+    if (newValue.text.isEmpty) {
+      return newValue;
+    }
+
+    // Strip existing commas and non-digit/decimal characters
+    final filtered = newValue.text.replaceAll(RegExp(r'[^0-9.]'), '');
+
+    // Prevent multiple decimal points
+    if ('.'.allMatches(filtered).length > 1) {
+      return oldValue;
+    }
+
+    final parts = filtered.split('.');
+    final integerPart = parts[0];
+    final decimalPart = parts.length > 1 ? '.${parts[1]}' : '';
+
+    // Format integer part with Indian commas
+    final formattedInteger = formatIndian(integerPart);
+
+    final newText = '$formattedInteger$decimalPart';
+    return TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: newText.length),
+      composing: TextRange.empty,
+    );
+  }
+
+  /// Formats a plain digit string with Indian commas (lakhs, crores).
+  /// Example: "1234567" → "12,34,567" | "1234567.50" → "12,34,567.50"
+  static String formatIndian(String digits) {
+    // Handle decimal part
+    final parts = digits.split('.');
+    final integerPart = parts[0];
+    final decimalPart = parts.length > 1 ? '.${parts[1]}' : '';
+
+    if (integerPart.length <= 3) return '$integerPart$decimalPart';
+
+    // Indian system: first 3 digits, then groups of 2
+    // e.g., 1234567 → 12,34,567
+    final reversed = integerPart.split('').toList().reversed.join();
+    final chunks = <String>[];
+    chunks.add(reversed.substring(0, 3)); // first 3
+    for (var i = 3; i < reversed.length; i += 2) {
+      chunks.add(reversed.substring(i, math.min(i + 2, reversed.length)));
+    }
+    final formattedChunks = chunks
+        .map((c) => c.split('').toList().reversed.join())
+        .toList();
+    return '${formattedChunks.reversed.join(',')}$decimalPart';
+  }
+
+  /// Strips formatting to get raw numeric string for validation/storage
+  static String stripFormatting(String formatted) {
+    return formatted.replaceAll(',', '');
+  }
+}
 
 /// A full-screen page for drafting and approving a policy.
 class PolicyFormScreen extends StatefulWidget {
@@ -10,12 +79,17 @@ class PolicyFormScreen extends StatefulWidget {
     super.key,
     this.initialData,
     required this.options,
+    required this.loadPolicyholders,
+    required this.createPolicyholder,
     required this.onSave,
   });
 
   /// Optional initial data for editing an existing draft.
   final Map<String, dynamic>? initialData;
   final PolicyDraftOptions options;
+  final Future<List<Policyholder>> Function() loadPolicyholders;
+  final Future<Policyholder> Function(String id, Map<String, String> details)
+  createPolicyholder;
 
   /// Called with the form data when the user saves.
   /// Returns true if saved successfully, false otherwise.
@@ -32,9 +106,26 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
   static const _minPolicyTermYears = 0.08;
   static const _maxTermYears = 2730.58;
   static const _totalShareHundredths = 10000;
+  static const _nomineeRelationships = [
+    'Spouse',
+    'Son',
+    'Daughter',
+    'Father',
+    'Mother',
+    'Brother',
+    'Sister',
+    'Grandfather',
+    'Grandmother',
+    'Grandson',
+    'Granddaughter',
+    'Friend',
+    'Other',
+  ];
 
   final _formKey = GlobalKey<FormState>();
   final _policyNumberKey = GlobalKey<FormFieldState<String>>();
+  final _premiumDueDayKey = GlobalKey<FormFieldState<String>>();
+  final _policyholderKey = GlobalKey<FormFieldState<Policyholder>>();
   PolicySaveMode? _saving;
   bool get _isSaving => _saving != null;
   bool _hasUnsavedChanges = false;
@@ -52,15 +143,12 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
   bool _coverageEndIsEstimated = false;
   final _installmentPremium = TextEditingController();
   String? _selectedPremiumFrequency = 'annual';
-  final _nextPremiumDueDate = TextEditingController();
+  final _premiumDueDay = TextEditingController();
 
   // Policyholder
-  final _policyholderName = TextEditingController();
-  final _policyholderDob = TextEditingController();
-  final _policyholderPhone = TextEditingController();
-  final _policyholderEmail = TextEditingController();
-  final _policyholderAddress = TextEditingController();
+  Map<String, String> _policyholderPrefill = const {};
   final _nominees = <_NomineeFields>[];
+  final _riders = <_RiderFields>[];
 
   // Life Policy Details (conditional)
   final _basicSumAssured = TextEditingController();
@@ -80,6 +168,12 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
       );
     }
     if (_nominees.isEmpty) _nominees.add(_NomineeFields());
+    final savedRiders = widget.initialData?['policy_riders'];
+    if (savedRiders is List) {
+      _riders.addAll(
+        savedRiders.whereType<Map<String, dynamic>>().map(_RiderFields.new),
+      );
+    }
   }
 
   void _populateInitialData() {
@@ -100,20 +194,24 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
     }
     _coverageStartDate.text = data['coverage_start_date'] ?? '';
     _coverageEndDate.text = data['coverage_end_date'] ?? '';
-    _installmentPremium.text =
-        data['installment_premium_inr']?.toString() ?? '';
+    _installmentPremium.text = IndianNumberFormatter.formatIndian(
+      data['installment_premium_inr']?.toString() ?? '',
+    );
     _selectedPremiumFrequency = data['premium_frequency'] as String?;
-    _nextPremiumDueDate.text = data['next_premium_due_date'] ?? '';
+    final savedDueDay = data.containsKey('premium_due_day')
+        ? data['premium_due_day']
+        : DateTime.tryParse(data['next_premium_due_date'] as String? ?? '')
+              ?.day;
+    _premiumDueDay.text = savedDueDay?.toString() ?? '';
 
     // Policyholder details
-    _policyholderName.text = data['policyholder_name'] ?? '';
-    _policyholderDob.text = data['policyholder_dob'] ?? '';
-    _policyholderPhone.text = data['policyholder_phone'] ?? '';
-    _policyholderEmail.text = data['policyholder_email'] ?? '';
-    _policyholderAddress.text = data['policyholder_address'] ?? '';
+    _policyholderPrefill =
+        data['policyholder_prefill'] as Map<String, String>? ?? const {};
 
     // Life policy details
-    _basicSumAssured.text = data['basic_sum_assured_inr']?.toString() ?? '';
+    _basicSumAssured.text = IndianNumberFormatter.formatIndian(
+      data['basic_sum_assured_inr']?.toString() ?? '',
+    );
     _maturityDate.text = data['maturity_date'] ?? '';
     _policyTermYears.text =
         data['policy_term_years'] as String? ??
@@ -131,14 +229,12 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
     _coverageStartDate.dispose();
     _coverageEndDate.dispose();
     _installmentPremium.dispose();
-    _nextPremiumDueDate.dispose();
-    _policyholderName.dispose();
-    _policyholderDob.dispose();
-    _policyholderPhone.dispose();
-    _policyholderEmail.dispose();
-    _policyholderAddress.dispose();
+    _premiumDueDay.dispose();
     for (final nominee in _nominees) {
       nominee.dispose();
+    }
+    for (final rider in _riders) {
+      rider.dispose();
     }
     _basicSumAssured.dispose();
     _maturityDate.dispose();
@@ -213,12 +309,23 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
     return value.isEmpty ? null : value;
   }
 
+  static String? _optionalMoney(TextEditingController controller) {
+    final value = controller.text.trim();
+    if (value.isEmpty) return null;
+    return IndianNumberFormatter.stripFormatting(value);
+  }
+
   Future<void> _save(PolicySaveMode mode) async {
     if (_isSaving) return;
     FocusScope.of(context).unfocus();
     final numberField = _policyNumberKey.currentState!;
+    final dueDayField = _premiumDueDayKey.currentState!;
     final invalidField = switch (mode) {
-      PolicySaveMode.draft => numberField.validate() ? null : numberField,
+      PolicySaveMode.draft when !numberField.validate() => numberField,
+      PolicySaveMode.draft
+          when _premiumDueDay.text.isNotEmpty && !dueDayField.validate() =>
+        dueDayField,
+      PolicySaveMode.draft => null,
       PolicySaveMode.approved =>
         _formKey.currentState!.validateGranularly().firstOrNull,
     };
@@ -244,20 +351,20 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
       'plan_name_as_printed': widget.initialData?['plan_name_as_printed'],
       'coverage_start_date': _optionalText(_coverageStartDate),
       'coverage_end_date': _optionalText(_coverageEndDate),
-      'installment_premium_inr': _optionalText(_installmentPremium),
+      'installment_premium_inr': _optionalMoney(_installmentPremium),
       'premium_frequency': _selectedPremiumFrequency,
-      'next_premium_due_date': _optionalText(_nextPremiumDueDate),
-      'policyholder_name': _optionalText(_policyholderName),
-      'policyholder_dob': _optionalText(_policyholderDob),
-      'policyholder_phone': _optionalText(_policyholderPhone),
-      'policyholder_email': _optionalText(_policyholderEmail),
-      'policyholder_address': _optionalText(_policyholderAddress),
+      // Older drafts already have a billing month.
+      'next_premium_due_date': widget.initialData?['next_premium_due_date'],
+      'premium_due_day': int.tryParse(_premiumDueDay.text, radix: 10),
+      ..._policyholderPrefill,
+      'policyholder_id': _policyholderKey.currentState!.value?.id,
       'policy_nominees': [for (final nominee in _nominees) nominee.toJson()],
+      'policy_riders': [for (final rider in _riders) rider.toJson()],
     };
 
     if (_isLifeInsurance || mode == PolicySaveMode.draft) {
       data.addAll({
-        'basic_sum_assured_inr': _optionalText(_basicSumAssured),
+        'basic_sum_assured_inr': _optionalMoney(_basicSumAssured),
         'proposal_date': widget.initialData?['proposal_date'],
         'maturity_date': _optionalText(_maturityDate),
         'policy_term_years': _policyTermYears.text,
@@ -336,12 +443,10 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(
-            widget.initialData == null
-                ? 'New Policy Draft'
-                : 'Edit Policy Draft',
-          ),
+        appBar: PageHeader(
+          title: widget.initialData == null
+              ? 'New Policy Draft'
+              : 'Edit Policy Draft',
         ),
         body: Form(
           key: _formKey,
@@ -374,15 +479,7 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
                 // Section: Policyholder
                 _SectionHeader('Policyholder'),
                 const SizedBox(height: 8),
-                _buildPolicyholderNameField(),
-                const SizedBox(height: 16),
-                _buildPolicyholderDobField(),
-                const SizedBox(height: 16),
-                _buildPolicyholderPhoneField(),
-                const SizedBox(height: 16),
-                _buildPolicyholderEmailField(),
-                const SizedBox(height: 16),
-                _buildPolicyholderAddressField(),
+                _buildPolicyholderField(),
 
                 const SizedBox(height: 24),
                 _buildNomineeSection(),
@@ -410,19 +507,13 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
                 const SizedBox(height: 16),
                 _buildPremiumFrequencyField(),
                 const SizedBox(height: 16),
-                _buildDateField(
-                  'Next Premium Due Date',
-                  Icons.event_available_outlined,
-                  _nextPremiumDueDate,
-                  requiredError: _selectedPremiumFrequency == 'single'
-                      ? null
-                      : 'Choose the next premium due date.',
-                  validate: (date) => _validateDateAfterStart(date, 'due date'),
-                ),
+                _buildPremiumDueDayField(),
                 if (_isLifeInsurance) ...[
                   const SizedBox(height: 16),
                   _buildMaturityDateField(),
                 ],
+                const SizedBox(height: 24),
+                _buildRiderSection(),
                 const SizedBox(height: 32),
               ],
             ),
@@ -531,12 +622,15 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
       controller: _policyNumber,
       readOnly: _isSaving,
       decoration: _decoration('Policy Number', Icons.badge_outlined),
+      keyboardType: TextInputType.number,
       textInputAction: TextInputAction.next,
       autovalidateMode: AutovalidateMode.onUserInteractionIfError,
       validator: (value) {
         final text = value?.trim() ?? '';
         if (text.isEmpty) return 'Policy number is required.';
-        return null;
+        return RegExp(r'^[0-9]+$').hasMatch(text)
+            ? null
+            : 'Policy number must contain only digits.';
       },
     );
   }
@@ -662,8 +756,11 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       textInputAction: TextInputAction.next,
       autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-      validator: (value) =>
-          _validateRequiredAmount(value, 'Enter the premium amount.'),
+      inputFormatters: [IndianNumberFormatter()],
+      validator: (value) => _validateRequiredAmount(
+        IndianNumberFormatter.stripFormatting(value ?? ''),
+        'Enter the premium amount.',
+      ),
     );
   }
 
@@ -688,79 +785,98 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
     );
   }
 
-  Widget _buildPolicyholderNameField() {
+  Widget _buildPremiumDueDayField() {
+    final isOptional = _selectedPremiumFrequency == 'single';
     return TextFormField(
-      controller: _policyholderName,
+      key: _premiumDueDayKey,
+      controller: _premiumDueDay,
       readOnly: _isSaving,
-      decoration: _decoration('Name', Icons.person_outline),
-      textInputAction: TextInputAction.next,
-      autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-      validator: (value) => (value?.trim().isEmpty ?? true)
-          ? 'Enter the policyholder’s name.'
-          : null,
-    );
-  }
-
-  Widget _buildPolicyholderDobField() => _buildDateField(
-    'Date of Birth',
-    Icons.cake_outlined,
-    _policyholderDob,
-    isBirthDate: true,
-  );
-
-  Widget _buildPolicyholderPhoneField() {
-    return TextFormField(
-      controller: _policyholderPhone,
-      readOnly: _isSaving,
-      decoration: _decoration('Phone', Icons.phone_outlined),
-      keyboardType: TextInputType.phone,
+      decoration: _decoration('Premium Due Date', Icons.event_available_outlined)
+          .copyWith(
+            helperText: isOptional
+                ? 'Optional. Enter a date from 1 to 31.'
+                : 'Enter a valid date from 1-31.',
+            helperMaxLines: 2,
+          ),
+      keyboardType: TextInputType.number,
       textInputAction: TextInputAction.next,
       autovalidateMode: AutovalidateMode.onUserInteractionIfError,
       validator: (value) {
-        final text = value?.trim() ?? '';
-        if (text.isEmpty) {
-          return _optionalText(_policyholderEmail) == null
-              ? 'Enter a phone number or email address.'
-              : null;
-        }
-        final digits = text.replaceAll(RegExp(r'\D'), '');
-        if (!RegExp(r'^\+?[0-9 .()-]+$').hasMatch(text) ||
-            digits.length < 7 ||
-            digits.length > 15) {
-          return 'Enter a valid phone number.';
-        }
-        return null;
+        if (isOptional && (value?.isEmpty ?? true)) return null;
+        final day = int.tryParse(value ?? '', radix: 10);
+        return day == null || day < 1 || day > 31
+            ? 'Enter a date from 1 to 31.'
+            : null;
       },
     );
   }
 
-  Widget _buildPolicyholderEmailField() {
-    return TextFormField(
-      controller: _policyholderEmail,
-      readOnly: _isSaving,
-      decoration: _decoration('Email', Icons.email_outlined),
-      keyboardType: TextInputType.emailAddress,
-      textInputAction: TextInputAction.next,
+  Widget _buildPolicyholderField() {
+    return FormField<Policyholder>(
+      key: _policyholderKey,
+      initialValue:
+          widget.initialData?['selected_policyholder'] as Policyholder?,
       autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-      validator: (value) {
-        final text = value?.trim() ?? '';
-        if (text.isEmpty) return null;
-        if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
-          return 'Enter a valid email address.';
-        }
-        return null;
+      validator: (holder) => holder == null ? 'Select a policyholder.' : null,
+      builder: (field) {
+        final holder = field.value;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
+          children: [
+            if (holder != null) ...[
+              Text(holder.name, style: Theme.of(context).textTheme.titleMedium),
+              if (holder.contact case final contact?) Text(contact),
+            ] else if (_policyholderPrefill.isNotEmpty)
+              const Text(
+                'Open "Add New" to finish the policyholder details saved in this draft.',
+              ),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _isSaving ? null : () => _pickPolicyholder(field),
+                  icon: Icon(
+                    holder == null
+                        ? Icons.person_add_outlined
+                        : Icons.swap_horiz,
+                  ),
+                  label: Text(holder == null ? 'Add Policyholder' : 'Change'),
+                ),
+                if (holder != null)
+                  TextButton(
+                    onPressed: _isSaving ? null : () => field.didChange(null),
+                    child: const Text('Clear'),
+                  ),
+              ],
+            ),
+            if (field.errorText case final error?)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        );
       },
     );
   }
 
-  Widget _buildPolicyholderAddressField() {
-    return TextFormField(
-      controller: _policyholderAddress,
-      readOnly: _isSaving,
-      decoration: _decoration('Address', Icons.location_on_outlined),
-      textInputAction: TextInputAction.next,
-      maxLines: 1,
+  Future<void> _pickPolicyholder(FormFieldState<Policyholder> field) async {
+    final holder = await showDialog<Policyholder>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PolicyholderPicker(
+        load: widget.loadPolicyholders,
+        create: widget.createPolicyholder,
+        prefill: _policyholderPrefill,
+      ),
     );
+    if (holder == null || !field.mounted) return;
+    _policyholderPrefill = const {};
+    field.didChange(holder);
   }
 
   Widget _buildNomineeSection() {
@@ -808,17 +924,32 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
                       : null,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: nominee.relationship,
-                  readOnly: _isSaving,
+                DropdownButtonFormField<String>(
+                  initialValue: nominee.relationship,
+                  isExpanded: true,
                   decoration: _decoration('Relationship', Icons.people_outline),
-                  textCapitalization: TextCapitalization.sentences,
-                  textInputAction: TextInputAction.next,
                   autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-                  validator: (relationship) =>
-                      (relationship?.trim().isEmpty ?? true)
-                      ? 'Enter the nominee’s relationship.'
+                  validator: (value) => value == null
+                      ? 'Select the nominee’s relationship.'
                       : null,
+                  items: [
+                    const DropdownMenuItem(child: Text('None')),
+                    if (nominee.relationship case final saved?
+                        when !_nomineeRelationships.contains(saved))
+                      DropdownMenuItem(
+                        value: saved,
+                        child: Text(saved, overflow: TextOverflow.ellipsis),
+                      ),
+                    for (final relationship in _nomineeRelationships)
+                      DropdownMenuItem(
+                        value: relationship,
+                        child: Text(relationship),
+                      ),
+                  ],
+                  onChanged: _isSaving
+                      ? null
+                      : (value) =>
+                            _editDraft(() => nominee.relationship = value),
                 ),
                 const SizedBox(height: 12),
                 _buildDateField(
@@ -837,7 +968,7 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
           child: OutlinedButton.icon(
             onPressed: _isSaving || _nominees.length >= _totalShareHundredths
                 ? null
-                : () => _editNominees(() => _nominees.add(_NomineeFields())),
+                : () => _editDraft(() => _nominees.add(_NomineeFields())),
             icon: const Icon(Icons.add),
             label: const Text('Add nominee'),
           ),
@@ -854,16 +985,91 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
   }
 
   void _removeNominee(_NomineeFields nominee) {
-    _editNominees(() => _nominees.remove(nominee));
+    _editDraft(() => _nominees.remove(nominee));
     WidgetsBinding.instance.addPostFrameCallback((_) => nominee.dispose());
   }
 
-  void _editNominees(VoidCallback edit) {
+  void _editDraft(VoidCallback edit) {
     setState(() {
       edit();
       _hasUnsavedChanges = true;
       _saveError = null;
     });
+  }
+
+  Widget _buildRiderSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SectionHeader('Riders'),
+        if (_riders.isNotEmpty && _coverageStartDate.text.isNotEmpty)
+          Text('Rider coverage starts on ${_coverageStartDate.text}.'),
+        for (final (index, rider) in _riders.indexed)
+          Padding(
+            key: ObjectKey(rider),
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text('Rider ${index + 1}')),
+                    IconButton(
+                      tooltip: 'Remove rider ${index + 1}',
+                      onPressed: _isSaving
+                          ? null
+                          : () {
+                              _editDraft(() => _riders.remove(rider));
+                              WidgetsBinding.instance.addPostFrameCallback(
+                                (_) => rider.dispose(),
+                              );
+                            },
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                  ],
+                ),
+                TextFormField(
+                  controller: rider.name,
+                  readOnly: _isSaving,
+                  decoration: _decoration('Rider Name', Icons.shield_outlined),
+                  textInputAction: TextInputAction.next,
+                  textCapitalization: TextCapitalization.words,
+                  autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+                  validator: (value) => (value?.trim().isEmpty ?? true)
+                      ? 'Enter the rider name.'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: rider.premium,
+                  readOnly: _isSaving,
+                  decoration: _decoration(
+                    'Installment Premium (₹)',
+                    Icons.currency_rupee_outlined,
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [_RiderFields.amountFormatter],
+                  autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+                  validator: _RiderFields.validateAmount,
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            onPressed: _isSaving
+                ? null
+                : () => _editDraft(() => _riders.add(_RiderFields())),
+            icon: const Icon(Icons.add),
+            label: const Text('Add Rider'),
+          ),
+        ),
+      ],
+    );
   }
 
   // Life Policy Details Fields
@@ -878,8 +1084,11 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       textInputAction: TextInputAction.next,
       autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-      validator: (value) =>
-          _validateRequiredAmount(value, 'Enter the basic sum assured.'),
+      inputFormatters: [IndianNumberFormatter()],
+      validator: (value) => _validateRequiredAmount(
+        IndianNumberFormatter.stripFormatting(value ?? ''),
+        'Enter the basic sum assured.',
+      ),
     );
   }
 
@@ -1059,32 +1268,83 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
   }
 }
 
+class _RiderFields {
+  _RiderFields([Map<String, dynamic>? data])
+    : name = TextEditingController(text: data?['name']?.toString()),
+      premium = TextEditingController(
+        text: _formatAmount(data?['installment_premium_inr']?.toString() ?? ''),
+      );
+
+  static final _amountInput = RegExp(r'^[0-9]*\.?[0-9]*$');
+  static final _validAmount = RegExp(
+    r'^(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$',
+  );
+  static final amountFormatter = TextInputFormatter.withFunction((_, value) {
+    final text = _formatAmount(value.text);
+    return text == value.text
+        ? value
+        : TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          );
+  });
+
+  final TextEditingController name;
+  final TextEditingController premium;
+
+  static String _formatAmount(String text) {
+    final digits = IndianNumberFormatter.stripFormatting(text);
+    return _amountInput.hasMatch(digits)
+        ? IndianNumberFormatter.formatIndian(digits)
+        : text;
+  }
+
+  static String? validateAmount(String? value) {
+    final amount = IndianNumberFormatter.stripFormatting(value?.trim() ?? '');
+    if (amount.isEmpty) return 'Enter the rider premium.';
+    if (!_validAmount.hasMatch(amount) ||
+        double.parse(amount) > 999999999999.99) {
+      return 'Use ₹0 to ₹999,999,999,999.99 with up to two decimal places.';
+    }
+    return null;
+  }
+
+  Map<String, String?> toJson() => {
+    'name': _PolicyFormScreenState._optionalText(name),
+    'installment_premium_inr': _PolicyFormScreenState._optionalMoney(premium),
+  };
+
+  void dispose() {
+    name.dispose();
+    premium.dispose();
+  }
+}
+
 class _NomineeFields {
   _NomineeFields([Map<String, dynamic>? data])
     : id = data?['id'] as String? ?? PolicyRepository.newId(),
       name = TextEditingController(text: data?['full_name'] as String?),
-      relationship = TextEditingController(
-        text: data?['relationship'] as String?,
-      ),
       dateOfBirth = TextEditingController(
         text: data?['date_of_birth'] as String?,
-      );
+      ) {
+    final savedRelationship = (data?['relationship'] as String? ?? '').trim();
+    relationship = savedRelationship.isEmpty ? null : savedRelationship;
+  }
 
   final String id;
   final TextEditingController name;
-  final TextEditingController relationship;
+  String? relationship;
   final TextEditingController dateOfBirth;
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'full_name': name.text.trim(),
-    'relationship': relationship.text.trim(),
+    'relationship': relationship ?? '',
     'date_of_birth': dateOfBirth.text.trim(),
   };
 
   void dispose() {
     name.dispose();
-    relationship.dispose();
     dateOfBirth.dispose();
   }
 }

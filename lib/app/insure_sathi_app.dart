@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -47,6 +48,8 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   late final AuthStateController _authController;
   String? _userId;
+  String? _avatarPath;
+  Future<Uint8List?>? _profilePhoto;
   bool _wasLoadingSession = true;
 
   @override
@@ -77,11 +80,20 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
 
   void _onAuthStateChange() {
     final user = _authController.session?.user;
+    final avatarPath = user == null
+        ? null
+        : AuthRepository.profileAvatarPath(user);
     final accountChanged = _userId != user?.id;
     final completingStartup = _wasLoadingSession;
     setState(() {
       _wasLoadingSession = _authController.isLoading;
       _userId = user?.id;
+      if (accountChanged || avatarPath != _avatarPath) {
+        _avatarPath = avatarPath;
+        _profilePhoto = avatarPath == null
+            ? null
+            : _authController.repository?.loadProfilePhoto(user!.id);
+      }
       if (accountChanged && !completingStartup) {
         // Start with a fresh route stack whenever the active account changes.
         _navigatorKey = GlobalKey<NavigatorState>();
@@ -158,16 +170,19 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
     if (user == null || repository == null) return;
 
     final phone = user.userMetadata?['phone'];
+    final photo = _profilePhoto;
     _navigatorKey.currentState?.push<void>(
       MaterialPageRoute<void>(
         builder: (_) => ProfileScreen(
           fullName: _profileName(user) ?? '',
           phone: phone is String ? phone.trim() : '',
           email: user.email ?? '',
-          onSave: ({fullName, phone}) => repository.updateProfile(
+          photo: photo,
+          onSave: ({fullName, phone, photo}) => repository.updateProfile(
             userId: user.id,
             fullName: fullName,
             phone: phone,
+            photo: photo,
           ),
         ),
       ),
@@ -214,8 +229,11 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
         ),
       );
     }
-    if (_authController.session != null) {
+    final user = _authController.session?.user;
+    if (user != null) {
       return PortfolioScreen(
+        profileName: _profileName(user) ?? '',
+        profilePhoto: _profilePhoto,
         onOpenProfile: _openProfile,
         onOpenInsurerInfo: _openInsurerInfo,
         onOpenPlanInfo: _openPlanInfo,
@@ -242,7 +260,7 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
     return MaterialApp(
       title: appName,
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: appThemeColor),
+      theme: appTheme,
       navigatorKey: _navigatorKey,
       scaffoldMessengerKey: _messengerKey,
       home: _buildHome(),
