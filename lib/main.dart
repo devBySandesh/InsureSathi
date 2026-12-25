@@ -8,9 +8,9 @@ import 'features/auth/email_confirmation.dart';
 void main() => runApp(const InsureSathiApp(initializeAuth: _initializeAuth));
 
 Future<AuthRepository> _initializeAuth() async {
-  const supabaseUrl = 'https://kmmxbidfbqfwgtacvfid.supabase.co';
+  const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
   const supabasePublishableKey =
-      'sb_publishable_kFADKvhP0IwJ9LpUatkajg_NPhYia_t';
+      String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
   if (supabaseUrl.isEmpty || supabasePublishableKey.isEmpty) {
     throw StateError(
       'Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY with --dart-define.',

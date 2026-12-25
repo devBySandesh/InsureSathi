@@ -99,6 +99,45 @@ Each advisor's policies, policyholders, drafts, and profile photo are kept separ
 3. **Review and approve** complete policies so they appear in **Active**.
 4. **Track dues**, mark payments as paid, and share policy summaries whenever a client needs them.
 
+## Tech stack
+
+- **Flutter + Dart** for the Android app, with a feature-first structure
+- **Supabase** for authentication, database and private profile-photo storage
+- **CSV import** with row-by-row validation for bulk policy onboarding
+- **PDF generation and the Android share sheet** for policy summaries
+- **Widget and unit tests** covering auth, policy forms, CSV import, upcoming dues and PDF export
+
+## Architecture
+
+The app is organised by feature under `lib/features/`:
+
+- `auth` — email and Google sign-in, sign-up and email confirmation
+- `portfolio` — dashboard, policy drafts, active and archived policies, upcoming dues
+- `insurers` — insurer and insurance-plan catalogue
+- `profile` — advisor profile and photo management
+
+Each feature talks to Supabase through a repository class, so screens stay focused on UI and workflow state. Policy data follows a draft → active → archived lifecycle: incomplete entries stay as drafts, approved policies become active, and archived policies can be restored.
+
+## Getting started
+
+You need Flutter with Dart SDK `^3.14.0` and a Supabase project with the InsureSathi schema and row-level security policies applied.
+
+```bash
+flutter pub get
+flutter run \
+  --dart-define=SUPABASE_URL=<your-supabase-url> \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=<your-supabase-publishable-key>
+```
+
+The Supabase URL and publishable key are passed at build time with `--dart-define`, so no project credentials live in the source. In Android Studio, add the same two `--dart-define` arguments under **Run > Edit Configurations > Additional run args**.
+
+## Testing
+
+```bash
+flutter analyze
+flutter test
+```
+
 ## Future scope
 
 InsureSathi is built to grow with an advisor's practice. Planned directions include:
