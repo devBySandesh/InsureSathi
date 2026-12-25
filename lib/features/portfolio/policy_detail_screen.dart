@@ -1,45 +1,22 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/page_header.dart';
 import '../../app/phone_input.dart';
+import 'policy_pdf_exporter.dart';
 
-/// Formats numbers according to the Indian numbering system (lakhs, crores).
-/// Example: 100000 → 1,00,000 | 10000000 → 1,00,00,000
-class IndianNumberFormatter {
-  /// Formats a plain digit string with Indian commas (lakhs, crores).
-  /// Example: "1234567" → "12,34,567" | "1234567.50" → "12,34,567.50"
-  static String formatIndian(String digits) {
-    // Handle decimal part
-    final parts = digits.split('.');
-    final integerPart = parts[0];
-    final decimalPart = parts.length > 1 ? '.${parts[1]}' : '';
-
-    if (integerPart.length <= 3) return '$integerPart$decimalPart';
-
-    // Indian system: first 3 digits, then groups of 2
-    // e.g., 1234567 → 12,34,567
-    final reversed = integerPart.split('').toList().reversed.join();
-    final chunks = <String>[];
-    chunks.add(reversed.substring(0, 3)); // first 3
-    for (var i = 3; i < reversed.length; i += 2) {
-      chunks.add(reversed.substring(i, math.min(i + 2, reversed.length)));
-    }
-    final formattedChunks = chunks.map((c) => c.split('').toList().reversed.join()).toList();
-    return '${formattedChunks.reversed.join(',')}$decimalPart';
-  }
-}
+export 'policy_pdf_exporter.dart' show IndianNumberFormatter;
 
 class PolicyDetailScreen extends StatefulWidget {
   const PolicyDetailScreen({
     super.key,
     required this.policy,
+    this.agent = (name: '', phone: ''),
     this.onSetArchived,
   });
 
   final Map<String, dynamic> policy;
+  final ({String name, String phone}) agent;
   final Future<bool> Function(bool archived)? onSetArchived;
 
   @override
@@ -48,11 +25,13 @@ class PolicyDetailScreen extends StatefulWidget {
 
 class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
   bool _updating = false;
+  bool _sharing = false;
+  bool get _busy => _updating || _sharing;
   Map<String, dynamic> get policy => widget.policy;
 
   Future<void> _setArchived(bool archived) async {
     final setArchived = widget.onSetArchived;
-    if (_updating || setArchived == null) return;
+    if (_busy || setArchived == null) return;
 
     if (archived) {
       final policyNumber = policy['policy_number'] as String? ?? 'This policy';
@@ -83,7 +62,7 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
           );
         },
       );
-      if (!mounted || confirmed != true || _updating) return;
+      if (!mounted || confirmed != true || _busy) return;
     }
 
     setState(() => _updating = true);
@@ -106,6 +85,24 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
     }
   }
 
+  Future<void> _sharePolicyPdf(BuildContext buttonContext) async {
+    if (_busy) return;
+    setState(() => _sharing = true);
+    try {
+      await PolicyPdfExporter.sharePolicyPdf(
+        context: buttonContext,
+        policy: policy,
+        agent: widget.agent,
+      );
+    } catch (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        _showMessage('Could not share the policy summary. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..removeCurrentSnackBar()
@@ -114,7 +111,9 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final archived = policy['record_status'] == 'archived';
+    final actionColor = archived ? colors.primary : colors.error;
     final isLifeInsurance = policy['insurance_type'] == 'life';
     final lifeDetails = policy['life_policy_details'] as Map<String, dynamic>?;
     final riders = policy['riders'] as List;
@@ -134,10 +133,43 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
       appBar: PageHeader(
         title: 'Policy Details',
         actions: [
-          if (widget.onSetArchived != null)
+          Builder(
+            builder: (context) => IconButton.filledTonal(
+              tooltip: 'Share policy PDF',
+              style: IconButton.styleFrom(
+                backgroundColor: colors.primaryContainer,
+                foregroundColor: colors.primary,
+              ),
+              onPressed: _busy ? null : () => _sharePolicyPdf(context),
+              icon: _sharing
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: 'Preparing policy PDF',
+                      ),
+                    )
+                  : const Icon(Icons.picture_as_pdf_outlined),
+            ),
+          ),
+          if (widget.onSetArchived != null) ...[
+            const SizedBox(width: 8),
             PopupMenuButton<bool>(
-              enabled: !_updating,
+              enabled: !_busy,
               tooltip: 'Policy actions',
+              position: PopupMenuPosition.under,
+              offset: const Offset(0, 6),
+              color: colors.surface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 8,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: BorderSide(color: colors.outlineVariant),
+              ),
+              style: IconButton.styleFrom(
+                foregroundColor: colors.primary,
+                side: BorderSide(color: colors.outlineVariant),
+              ),
               icon: _updating
                   ? const SizedBox.square(
                       dimension: 20,
@@ -146,15 +178,40 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
                         semanticsLabel: 'Updating policy',
                       ),
                     )
-                  : const Icon(Icons.more_vert),
+                  : const Icon(Icons.more_horiz_rounded),
               onSelected: _setArchived,
               itemBuilder: (context) => [
                 PopupMenuItem(
                   value: !archived,
-                  child: Text(archived ? 'Restore policy' : 'Archive policy'),
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      CircleAvatar(
+                        radius: 17,
+                        backgroundColor: actionColor.withValues(alpha: .10),
+                        foregroundColor: actionColor,
+                        child: Icon(
+                          archived
+                              ? Icons.unarchive_outlined
+                              : Icons.archive_outlined,
+                          size: 19,
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          archived ? 'Restore policy' : 'Archive policy',
+                          style: TextStyle(
+                            color: actionColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
+          ],
         ],
       ),
       body: SingleChildScrollView(
@@ -167,13 +224,21 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
             const SizedBox(height: 8),
             _buildInfoRow(context, 'Policy Number', policy['policy_number']),
             const SizedBox(height: 12),
-            _buildInfoRow(context, 'Insurance Type', _formatInsuranceType(policy['insurance_type'])),
+            _buildInfoRow(
+              context,
+              'Insurance Type',
+              _formatInsuranceType(policy['insurance_type']),
+            ),
             const SizedBox(height: 12),
             _buildInfoRow(context, 'Insurer', policy['insurer']?['name']),
             const SizedBox(height: 12),
-            _buildInfoRow(context, 'Plan', _buildPlanName(policy)),
+            _buildInfoRow(context, 'Plan', PolicyDetailFormat.planName(policy)),
             const SizedBox(height: 12),
-            _buildInfoRow(context, 'Status', _formatStatus(policy['record_status'])),
+            _buildInfoRow(
+              context,
+              'Status',
+              PolicyDetailFormat.status(policy['record_status']),
+            ),
 
             const SizedBox(height: 24),
 
@@ -182,7 +247,11 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
             const SizedBox(height: 8),
             _buildInfoRow(context, 'Name', policy['policyholder_name']),
             const SizedBox(height: 12),
-            _buildInfoRow(context, 'Date of Birth', _formatDate(policy['policyholder_dob'])),
+            _buildInfoRow(
+              context,
+              'Date of Birth',
+              PolicyDetailFormat.date(policy['policyholder_dob']),
+            ),
             if (contactPhone == null) const SizedBox(height: 12),
             _buildInfoRow(
               context,
@@ -202,28 +271,40 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
             // Section: Coverage and Premium
             _SectionHeader('Coverage & Premium'),
             const SizedBox(height: 8),
-            _buildInfoRow(context, 'Coverage Start Date', _formatDate(policy['coverage_start_date'])),
+            _buildInfoRow(
+              context,
+              'Coverage Start Date',
+              PolicyDetailFormat.date(policy['coverage_start_date']),
+            ),
             const SizedBox(height: 12),
-            _buildInfoRow(context, 'Coverage End Date', _formatDate(policy['coverage_end_date'])),
+            _buildInfoRow(
+              context,
+              'Coverage End Date',
+              PolicyDetailFormat.date(policy['coverage_end_date']),
+            ),
             const SizedBox(height: 12),
             if (isLifeInsurance) ...[
               _buildInfoRow(
                 context,
                 'Policy Term',
-                _formatTermMonths(lifeDetails?['policy_term_months']),
+                PolicyDetailFormat.termMonths(
+                  lifeDetails?['policy_term_months'],
+                ),
               ),
               const SizedBox(height: 12),
               _buildInfoRow(
                 context,
                 'Premium Paying Term',
-                _formatTermMonths(lifeDetails?['premium_paying_term_months']),
+                PolicyDetailFormat.termMonths(
+                  lifeDetails?['premium_paying_term_months'],
+                ),
               ),
               const SizedBox(height: 12),
             ],
             _buildInfoRow(
               context,
               'Base Premium Amount',
-              _formatCurrency(policy['installment_premium_inr']),
+              PolicyDetailFormat.currency(policy['installment_premium_inr']),
             ),
             const SizedBox(height: 12),
             _buildInfoRow(
@@ -232,13 +313,17 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
               _formatTotalPremium(),
             ),
             const SizedBox(height: 12),
-            _buildInfoRow(context, 'Premium Frequency', _formatFrequency(policy['premium_frequency'])),
+            _buildInfoRow(
+              context,
+              'Premium Frequency',
+              PolicyDetailFormat.frequency(policy['premium_frequency']),
+            ),
             if (!archived) ...[
               const SizedBox(height: 12),
               _buildInfoRow(
                 context,
                 'Next Premium Due Date',
-                _formatDate(policy['next_premium_due_date']),
+                PolicyDetailFormat.date(policy['next_premium_due_date']),
               ),
             ],
             if (isLifeInsurance) ...[
@@ -246,13 +331,15 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
               _buildInfoRow(
                 context,
                 'Maturity Date',
-                _formatDate(lifeDetails?['maturity_date']),
+                PolicyDetailFormat.date(lifeDetails?['maturity_date']),
               ),
               const SizedBox(height: 12),
               _buildInfoRow(
                 context,
                 'Basic Sum Assured',
-                _formatCurrency(lifeDetails?['basic_sum_assured_inr']),
+                PolicyDetailFormat.currency(
+                  lifeDetails?['basic_sum_assured_inr'],
+                ),
               ),
             ],
 
@@ -363,25 +450,35 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
     final url = await showDialog<Uri>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Contact policyholder'),
-        content: Text(phone),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(Uri(scheme: 'tel', path: phone)),
-            child: const Text('Call'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(
-              Uri.https(
-                'wa.me',
-                '/${phone.substring(1)}',
-                reminder == null ? null : {'text': reminder},
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            Text(phone),
+            const SizedBox(height: 2),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(dialogContext).pop(
+                Uri.https(
+                  'wa.me',
+                  '/${phone.substring(1)}',
+                  reminder == null ? null : {'text': reminder},
+                ),
               ),
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              label: const Text('Message on WhatsApp'),
             ),
-            child: const Text('Message on WhatsApp'),
-          ),
-        ],
+            OutlinedButton.icon(
+              onPressed: () =>
+                  Navigator.of(dialogContext)
+                      .pop(Uri(scheme: 'tel', path: phone)),
+              icon: const Icon(Icons.call_outlined),
+              label: const Text('Call'),
+            ),
+          ],
+        ),
       ),
     );
     if (!mounted || url == null) return;
@@ -411,7 +508,7 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
         ? 'Hi'
         : 'Hi ${name.split(RegExp(r'\s+')).first}';
     return '$greeting, your premium of $total for policy number $number is due '
-        'on ${_formatDate(dueDate)}. Please ignore this message if you have '
+        'on ${PolicyDetailFormat.date(dueDate)}. Please ignore if '
         'already paid. Thank you.';
   }
 
@@ -447,9 +544,8 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
                       Expanded(
                         child: Text(
                           'Nominee ${index + 1}',
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
                       Text(
@@ -464,9 +560,17 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
                   const SizedBox(height: 12),
                   _buildInfoRow(context, 'Name', nominee['full_name']),
                   const SizedBox(height: 12),
-                  _buildInfoRow(context, 'Relationship', nominee['relationship']),
+                  _buildInfoRow(
+                    context,
+                    'Relationship',
+                    nominee['relationship'],
+                  ),
                   const SizedBox(height: 12),
-                  _buildInfoRow(context, 'Date of Birth', _formatDate(nominee['date_of_birth'])),
+                  _buildInfoRow(
+                    context,
+                    'Date of Birth',
+                    PolicyDetailFormat.date(nominee['date_of_birth']),
+                  ),
                 ],
               ),
             ),
@@ -488,14 +592,23 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
                 children: [
                   Text(
                     rider['name'],
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 12),
-                  _buildInfoRow(context, 'Coverage Start Date', _formatDate(rider['coverage_start_date'])),
+                  _buildInfoRow(
+                    context,
+                    'Coverage Start Date',
+                    PolicyDetailFormat.date(rider['coverage_start_date']),
+                  ),
                   const SizedBox(height: 12),
-                  _buildInfoRow(context, 'Premium Amount', _formatCurrency(rider['installment_premium_inr'])),
+                  _buildInfoRow(
+                    context,
+                    'Premium Amount',
+                    PolicyDetailFormat.currency(
+                      rider['installment_premium_inr'],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -509,91 +622,8 @@ class _PolicyDetailScreenState extends State<PolicyDetailScreen> {
     return type[0].toUpperCase() + type.substring(1);
   }
 
-  String _formatStatus(String? status) {
-    if (status == null) return '—';
-    if (status == 'approved') return 'Active';
-    return status[0].toUpperCase() + status.substring(1);
-  }
-
-  String _buildPlanName(Map<String, dynamic> policy) {
-    final plan = policy['plan'];
-    final planNameAsPrinted = policy['plan_name_as_printed'];
-    if (planNameAsPrinted != null && planNameAsPrinted.isNotEmpty) {
-      return planNameAsPrinted;
-    }
-    if (plan != null) {
-      final code = plan['plan_code'];
-      final name = plan['name'];
-      if (code != null && code.isNotEmpty) {
-        return '$code - $name';
-      }
-      return name;
-    }
-    return '—';
-  }
-
-  String _formatDate(dynamic date) {
-    if (date == null) return '—';
-    final dateStr = date.toString();
-    if (dateStr.isEmpty) return '—';
-    try {
-      final parsed = DateTime.parse(dateStr);
-      return '${parsed.day}/${parsed.month}/${parsed.year}';
-    } catch (_) {
-      return dateStr;
-    }
-  }
-
-  String _formatTotalPremium() {
-    final total = policy['premium_installment_total_inr'] as String?;
-    return total == null ? '—' : '₹ ${IndianNumberFormatter.formatIndian(total)}';
-  }
-
-  String _formatCurrency(dynamic value) {
-    if (value == null) return '—';
-    final str = value.toString();
-    if (str.isEmpty) return '—';
-    try {
-      final amount = double.parse(str);
-      final formatted = amount.toStringAsFixed(2);
-      return '₹ ${IndianNumberFormatter.formatIndian(formatted)}';
-    } catch (_) {
-      return '₹ $str';
-    }
-  }
-
-  String _formatFrequency(String? frequency) {
-    if (frequency == null) return '—';
-    switch (frequency) {
-      case 'monthly':
-        return 'Monthly';
-      case 'quarterly':
-        return 'Quarterly';
-      case 'half_yearly':
-        return 'Half-yearly';
-      case 'annual':
-        return 'Annual';
-      case 'single':
-        return 'Single Payment';
-      default:
-        return frequency[0].toUpperCase() + frequency.substring(1);
-    }
-  }
-
-  String _formatTermMonths(dynamic months) {
-    if (months == null) return '—';
-    final m = int.tryParse(months.toString());
-    if (m == null) return '—';
-    final years = m ~/ 12;
-    final remainingMonths = m % 12;
-    if (years > 0 && remainingMonths > 0) {
-      return '$years year${years > 1 ? 's' : ''} $remainingMonths month${remainingMonths > 1 ? 's' : ''}';
-    } else if (years > 0) {
-      return '$years year${years > 1 ? 's' : ''}';
-    } else {
-      return '$remainingMonths month${remainingMonths > 1 ? 's' : ''}';
-    }
-  }
+  String _formatTotalPremium() =>
+      PolicyDetailFormat.totalPremium(policy['premium_installment_total_inr']);
 }
 
 class _SectionHeader extends StatelessWidget {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:insure_sathi/app/insure_sathi_app.dart';
 import 'package:insure_sathi/features/auth/auth_repository.dart';
 import 'package:insure_sathi/features/auth/auth_state_controller.dart';
+import 'package:insure_sathi/features/auth/onboarding_screen.dart';
 import 'package:insure_sathi/features/auth/sign_in_screen.dart';
 import 'package:insure_sathi/features/auth/sign_up_screen.dart';
 import 'package:insure_sathi/features/portfolio/policy_repository.dart';
@@ -35,6 +36,8 @@ void main() {
     expect(find.byType(SignInScreen), findsNothing);
 
     initialization.complete(repository);
+    await tester.pump();
+    await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(_googleButton);
@@ -69,6 +72,12 @@ void main() {
     expect(find.byType(PortfolioScreen), findsOneWidget);
     expect(find.byType(SignInScreen, skipOffstage: false), findsNothing);
     expect(await _readSignInHint(), isTrue);
+
+    await tester.tap(find.byType(DrawerButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Sign Out'));
+    await tester.pump();
+    expect(find.byType(OnboardingScreen), findsOneWidget);
   });
 
   testWidgets(
@@ -94,14 +103,14 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.byType(SignInScreen, skipOffstage: false), findsNothing);
 
-      expect(find.widgetWithText(AppBar, 'Upcoming Dues'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Home'), findsOneWidget);
       expect(find.text('Active'), findsNothing);
       await tester.tap(find.bySemanticsLabel('Active'));
       await tester.pump();
       expect(find.widgetWithText(AppBar, 'Active'), findsOneWidget);
       expect(find.byType(BackButton), findsNothing);
       expect(policies.activeRequests, 0);
-      expect(policies.dueRequests, 0);
+      expect(policies.overviewRequests, 0);
 
       final menu = find.byType(DrawerButton);
       final profileTile = find.widgetWithText(ListTile, 'My Profile');
@@ -115,6 +124,7 @@ void main() {
 
       initialization.complete(repository);
       await tester.pumpAndSettle();
+      expect(find.byType(OnboardingScreen), findsNothing);
       expect(tester.widget<ListTile>(profileTile).enabled, isTrue);
       await tester.tap(profileTile);
       await tester.pumpAndSettle();
@@ -129,9 +139,9 @@ void main() {
       await tester.tap(menu);
       await tester.pumpAndSettle();
       await tester.tap(signOutTile);
-      await tester.pumpAndSettle();
+      await tester.pump();
       expect(repository.currentSession, isNull);
-      expect(find.byType(SignInScreen), findsOneWidget);
+      expect(find.byType(OnboardingScreen), findsOneWidget);
       expect(find.byType(PortfolioScreen, skipOffstage: false), findsNothing);
       expect(await _readSignInHint(), isFalse);
 
@@ -140,8 +150,8 @@ void main() {
       repository.authEvents.add(
         AuthState(AuthChangeEvent.signedIn, savedSession),
       );
-      await tester.pumpAndSettle();
-      expect(find.byType(SignInScreen), findsOneWidget);
+      await tester.pump();
+      expect(find.byType(OnboardingScreen), findsOneWidget);
       expect(find.byType(PortfolioScreen), findsNothing);
     },
   );
@@ -258,7 +268,7 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.byType(SignInScreen), findsNothing);
 
-    expect(policies.dueRequests, 0);
+    expect(policies.overviewRequests, 0);
     final refreshed = _savedSession();
     repository.currentSession = refreshed;
     repository.authEvents.add(
@@ -267,7 +277,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PortfolioScreen), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(policies.dueRequests, 1);
+    expect(policies.overviewRequests, 1);
   });
 
   testWidgets('a failed saved-session refresh asks the user to restart', (
@@ -288,7 +298,7 @@ void main() {
     expect(await _readSignInHint(), isFalse);
   });
 
-  testWidgets('a stale sign-in preference clears before the next launch', (
+  testWidgets('a stale sign-in preference clears and onboarding opens', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({_signInPreference: true});
@@ -296,13 +306,9 @@ void main() {
     addTearDown(repository.authEvents.close);
     await _openApp(tester, repository);
 
-    expect(find.textContaining('Restart the app'), findsOneWidget);
-    expect(await _readSignInHint(), isFalse);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _openApp(tester, repository);
-    expect(find.byType(SignInScreen), findsOneWidget);
+    expect(find.byType(OnboardingScreen), findsOneWidget);
     expect(find.byType(PortfolioScreen), findsNothing);
+    expect(await _readSignInHint(), isFalse);
   });
 
   testWidgets('Supabase initialization failure asks the user to restart', (
@@ -355,6 +361,8 @@ void main() {
     final repository = _TestAuthRepository();
     addTearDown(repository.authEvents.close);
     await _openApp(tester, repository);
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
 
     repository.authEvents.addError(const AuthException('Test callback error'));
     await tester.pumpAndSettle();
@@ -377,7 +385,8 @@ Future<void> _openApp(WidgetTester tester, AuthRepository repository) async {
       createPolicyRepository: _TestPolicyRepository.new,
     ),
   );
-  await tester.pumpAndSettle();
+  await tester.pump();
+  await tester.pump();
 }
 
 final _googleButton = _buttonWithLabel('Continue with Google');
@@ -407,12 +416,19 @@ Session _savedSession() => Session(
 
 class _TestPolicyRepository extends Fake implements PolicyRepository {
   int activeRequests = 0;
-  int dueRequests = 0;
+  int overviewRequests = 0;
 
   @override
-  Future<List<PremiumDue>> listUpcomingDues(int days) async {
-    dueRequests++;
-    return const [];
+  Future<PortfolioOverview> getPortfolioOverview() async {
+    overviewRequests++;
+    return PortfolioOverview(
+      asOf: DateTime.utc(2026, 12, 10),
+      dueThisMonthInr: '0.00',
+      collectedThisMonthInr: '0.00',
+      collectedLastMonthInr: '0.00',
+      activePolicyCount: 0,
+      upcomingDues: const [],
+    );
   }
 
   @override

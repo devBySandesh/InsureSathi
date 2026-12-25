@@ -94,12 +94,6 @@ class AuthStateController extends ChangeNotifier {
     }
 
     final session = expired ? null : current;
-    if (session == null &&
-        (_startup == _StartupStatus.refreshing ||
-            (isLoading && _wasSignedIn))) {
-      _failStartup();
-      return;
-    }
     if (_startup == _StartupStatus.ready && _session == session) return;
 
     _startup = _StartupStatus.ready;

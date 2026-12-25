@@ -11,10 +11,12 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final scaffold = Scaffold.of(context);
     final route = ModalRoute.of(context);
     final Widget? leading;
-    if (Scaffold.of(context).hasDrawer) {
+    if (scaffold.hasDrawer) {
       leading = const DrawerButton();
     } else if (route?.impliesAppBarDismissal ?? false) {
       leading = route is PageRoute && route.fullscreenDialog
@@ -60,7 +62,9 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
         iconTheme: IconThemeData(color: colors.primary, size: 22),
         toolbarHeight: preferredSize.height,
         centerTitle: true,
-        backgroundColor: Color.lerp(colors.surface, colors.secondary, .14),
+        backgroundColor:
+            scaffold.widget.backgroundColor ?? theme.scaffoldBackgroundColor,
+        elevation: 0,
         scrolledUnderElevation: 0,
       ),
     );

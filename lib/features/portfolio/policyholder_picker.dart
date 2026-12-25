@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import 'policy_form_values.dart';
 import 'policy_repository.dart';
 
 class PolicyholderPicker extends StatefulWidget {
@@ -296,10 +297,7 @@ class _PolicyholderPickerState extends State<PolicyholderPicker> {
                     ? 'Enter a phone number or email address.'
                     : null;
               }
-              final digits = phone.replaceAll(RegExp(r'\D'), '');
-              if (!RegExp(r'^[+]?[0-9 .()-]+$').hasMatch(phone) ||
-                  digits.length < 7 ||
-                  digits.length > 15) {
+              if (!isValidPolicyholderPhone(phone)) {
                 return 'Enter a valid phone number.';
               }
               return null;
@@ -313,8 +311,7 @@ class _PolicyholderPickerState extends State<PolicyholderPicker> {
             textInputAction: TextInputAction.next,
             validator: (value) {
               final email = value?.trim() ?? '';
-              if (email.isNotEmpty &&
-                  !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+              if (email.isNotEmpty && !isValidPolicyholderEmail(email)) {
                 return 'Enter a valid email address.';
               }
               return null;

@@ -1,33 +1,47 @@
 import 'package:material_ui/material_ui.dart';
 
 const appName = 'InsureSathi';
-const appThemeColor = Color(0xFF6C5CE7);
-const appBackgroundColor = Color(0xFFF8F9FA);
-const appTextColor = Color(0xFF2D3436);
+const appThemeColor = Color(0xFF8B4E1E);
+const appBackgroundColor = Color(0xFFFBF4EE);
+const appSurfaceColor = Color(0xFFFFFCF9);
+const appTextColor = Color(0xFF2C2A28);
+const appMutedTextColor = Color(0xFF6B5A4D);
+const appSandColor = Color(0xFFE7D4C2);
+const appGreen = Color(0xFF23553F);
+const appLightGreen = Color(0xFFABDEC2);
+const _bronze = Color(0xFFB87333);
 
 final appTheme = ThemeData(
-  colorScheme: ColorScheme.fromSeed(seedColor: appThemeColor).copyWith(
+  colorScheme: ColorScheme.fromSeed(seedColor: _bronze).copyWith(
     primary: appThemeColor,
-    onPrimary: Colors.white,
-    secondary: const Color(0xFFA29BFE),
-    onSecondary: appTextColor,
-    secondaryContainer: const Color(0xFFE7E4FF),
+    onPrimary: appBackgroundColor,
+    primaryContainer: appSandColor,
+    onPrimaryContainer: appTextColor,
+    secondary: appMutedTextColor,
+    onSecondary: appBackgroundColor,
+    secondaryContainer: Color.lerp(appBackgroundColor, appSandColor, .62),
     onSecondaryContainer: appTextColor,
-    tertiary: const Color(0xFF00B894),
-    onTertiary: appTextColor,
-    tertiaryContainer: const Color(0xFFDCF8F1),
-    onTertiaryContainer: const Color(0xFF095648),
-    surface: Colors.white,
-    surfaceContainerLowest: Colors.white,
+    tertiary: _bronze,
+    onTertiary: const Color(0xFF17120F),
+    tertiaryContainer: appSandColor,
+    onTertiaryContainer: appTextColor,
+    surface: appSurfaceColor,
+    surfaceContainerLowest: appSurfaceColor,
     surfaceContainerLow: appBackgroundColor,
+    surfaceContainer: Color.lerp(appBackgroundColor, appSandColor, .27),
+    surfaceContainerHigh: Color.lerp(appBackgroundColor, appSandColor, .43),
+    surfaceContainerHighest: Color.lerp(appBackgroundColor, appSandColor, .68),
     onSurface: appTextColor,
-    onSurfaceVariant: const Color(0xFF5F6669),
+    onSurfaceVariant: appMutedTextColor,
+    outline: appMutedTextColor,
+    outlineVariant: appSandColor,
     inverseSurface: appTextColor,
-    onInverseSurface: Colors.white,
+    onInverseSurface: appBackgroundColor,
+    inversePrimary: appSandColor,
   ),
   scaffoldBackgroundColor: appBackgroundColor,
   cardTheme: const CardThemeData(
-    color: Colors.white,
+    color: appSurfaceColor,
     surfaceTintColor: Colors.transparent,
   ),
 );

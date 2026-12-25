@@ -3,13 +3,156 @@ import 'dart:async';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:insure_sathi/app/app_branding.dart';
 import 'package:insure_sathi/features/portfolio/policy_detail_screen.dart';
 import 'package:insure_sathi/features/portfolio/policy_repository.dart';
+import 'package:insure_sathi/features/portfolio/portfolio_navigation_bar.dart';
 import 'package:insure_sathi/features/portfolio/portfolio_screen.dart';
+import 'package:insure_sathi/features/portfolio/premium_due_card.dart';
 import 'package:insure_sathi/features/portfolio/upcoming_dues_tab.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('home shows four metrics and fits two or three preview rows', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 840);
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+    addTearDown(tester.view.reset);
+    final now = DateTime.now().toUtc();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final dues = [
+      _dueOn('01', today.subtract(const Duration(days: 1))),
+      _dueOn('02', today.add(const Duration(days: 2))),
+      _dueOn('03', today.add(const Duration(days: 5))),
+    ];
+    await _showPortfolio(
+      tester,
+      _DuesRepository(load: (_) async => dues, overview: () => _overview(dues)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(AppBar, 'Home'), findsOneWidget);
+    expect(find.text('Premium collected this month'), findsOneWidget);
+    expect(find.text('₹ 1,25,890.75'), findsOneWidget);
+    expect(find.text('Premium due this month'), findsOneWidget);
+    expect(find.text('₹ 4,743.21'), findsOneWidget);
+    expect(find.text('Active policies'), findsOneWidget);
+    expect(find.text('42'), findsOneWidget);
+    expect(find.text('+27%'), findsOneWidget);
+    expect(find.text('vs last month'), findsOneWidget);
+    expect(find.text('₹ 98,764.00'), findsOneWidget);
+    expect(find.text('November 2026'), findsOneWidget);
+    expect(find.text('December 2026'), findsOneWidget);
+    expect(find.text('Overdue'), findsOneWidget);
+    expect(find.text('P-01'), findsOneWidget);
+    expect(find.text('P-02'), findsOneWidget);
+    expect(find.text('P-03'), findsNothing);
+
+    tester.view.physicalSize = const Size(360, 1080);
+    await tester.pumpAndSettle();
+    expect(find.text('P-03'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.text('P-03')).dy,
+      lessThan(tester.getTopLeft(find.byType(PortfolioNavigationBar)).dy),
+    );
+  });
+
+  testWidgets('the monthly comparison fills in after a month rollover', (
+    tester,
+  ) async {
+    var overview = _overview(
+      const [],
+      asOf: DateTime.utc(2026, 12, 31),
+      collectedInr: '0.00',
+      lastCollectedInr: '0.00',
+    );
+    await _showPortfolio(
+      tester,
+      _DuesRepository(load: (_) async => const [], overview: () => overview),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('%'), findsNothing);
+    expect(find.text('November 2026'), findsOneWidget);
+    expect(find.text('December 2026'), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    overview = _overview(
+      const [],
+      asOf: DateTime.utc(2027, 1, 1),
+      collectedInr: '0.00',
+      lastCollectedInr: '2500.00',
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('November 2026'), findsNothing);
+    expect(find.text('December 2026'), findsOneWidget);
+    expect(find.text('January 2027'), findsOneWidget);
+    expect(find.text('₹ 2,500.00'), findsOneWidget);
+    expect(find.text('-100%'), findsOneWidget);
+  });
+
+  testWidgets('returning from View all refreshes home after payment', (
+    tester,
+  ) async {
+    final due = _due('01', 12);
+    var paid = false;
+    final repository = _DuesRepository(
+      overview: () => paid
+          ? _overview(const [], dueInr: '0.00', collectedInr: '127471.82')
+          : _overview([due], dueInr: '1581.07'),
+      load: (_) async => paid ? const [] : [due],
+      record: (_) async {
+        paid = true;
+        return PremiumPaymentResult.recorded;
+      },
+    );
+    await _showPortfolio(tester, repository);
+    await tester.pumpAndSettle();
+    expect(find.text('P-01'), findsOneWidget);
+    expect(find.text('₹ 1,25,890.75'), findsOneWidget);
+    final card = find.byType(PremiumDueCard);
+    final countdown = find.descendant(
+      of: card,
+      matching: find.textContaining(RegExp(r'^(Overdue|.* left)$')),
+    );
+    final countdownStyle = tester.widget<Text>(countdown).style!;
+    final policyStyle = tester.widget<Text>(find.text('P-01')).style!;
+    expect(countdownStyle.fontSize!, greaterThan(policyStyle.fontSize!));
+    expect(countdownStyle.fontWeight, FontWeight.w700);
+
+    await tester.tap(find.text('View all'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Upcoming Dues'), findsOneWidget);
+    expect(find.byType(PortfolioNavigationBar), findsNothing);
+    final fullStyle = tester.widget<Text>(countdown).style!;
+    expect(fullStyle.fontSize, countdownStyle.fontSize);
+    expect(fullStyle.fontWeight, countdownStyle.fontWeight);
+    final paymentRow = tester.widget<Dismissible>(find.byType(Dismissible));
+    for (final background in [
+      paymentRow.background,
+      paymentRow.secondaryBackground,
+    ]) {
+      expect(
+        ((background as Container).decoration as BoxDecoration).color,
+        appGreen,
+      );
+    }
+    await tester.drag(find.text('P-01'), const Offset(-520, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Mark as paid'));
+    await tester.pumpAndSettle();
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(PortfolioNavigationBar), findsOneWidget);
+    expect(find.text('₹ 1,27,471.82'), findsOneWidget);
+    expect(find.text('+29%'), findsOneWidget);
+    expect(find.text('₹ 0.00'), findsOneWidget);
+    expect(find.text('P-01'), findsNothing);
+  });
+
   testWidgets('filter starts at 15 days and a late load cannot undo 7 days', (
     tester,
   ) async {
@@ -23,17 +166,13 @@ void main() {
     final repository = _DuesRepository(
       load: (days) => days == 15 ? longWindow.future : Future.value(dues),
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: PortfolioScreen(
-          onOpenProfile: () {},
-          onOpenInsurerInfo: () {},
-          onOpenPlanInfo: () {},
-          onSignOut: () async {},
-          createPolicyRepository: () => repository,
-        ),
-      ),
-    );
+    await _showPortfolio(tester, repository);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('View all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View all'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(repository.windows, [15]);
     await tester.tap(find.byTooltip('Filter upcoming dues (15 days selected)'));
     await tester.pump();
@@ -102,11 +241,23 @@ void main() {
     await tester.drag(find.byType(ListView), const Offset(0, -2000));
     await tester.pumpAndSettle();
     final lastDue = find.byKey(ValueKey((dues.last.policyId, dues.last.dueOn)));
-    final navigation = tester.getRect(find.byType(BackdropFilter));
-    expect(tester.getBottomLeft(lastDue).dy, lessThan(navigation.top));
+    expect(find.byType(PortfolioNavigationBar), findsNothing);
     expect(
-      navigation.bottom,
-      lessThan(tester.view.physicalSize.height - tester.view.padding.bottom),
+      tester.getBottomLeft(lastDue).dy,
+      lessThanOrEqualTo(
+        tester.view.physicalSize.height - tester.view.padding.bottom,
+      ),
+    );
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('View all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View all'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byTooltip('Filter upcoming dues (7 days selected)'),
+      findsOneWidget,
     );
   });
 
@@ -116,7 +267,10 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final due = _due('today', 9);
       final overdue = _due('past', 7);
-      final repository = _DuesRepository(load: (_) async => [overdue, due]);
+      final later = _due('later', 13);
+      final repository = _DuesRepository(
+        load: (_) async => [overdue, due, later],
+      );
       final start = tester.binding.clock.now();
       final initialTime = DateTime.utc(2026, 12, 8, 18, 30);
       await _showTab(
@@ -129,6 +283,7 @@ void main() {
       final late = find.text('Overdue');
       expect(soon, findsOneWidget);
       expect(late, findsOneWidget);
+      expect(find.text('5 days left'), findsOneWidget);
       expect(tester.getTopLeft(late).dy, lessThan(tester.getTopLeft(soon).dy));
       final red = Theme.of(tester.element(late)).colorScheme.error;
       expect(tester.widget<Text>(late).style?.color, red);
@@ -342,23 +497,59 @@ Future<void> _showTab(
   await tester.pump();
 }
 
-PremiumDue _due(String id, int day) => PremiumDue(
+Future<void> _showPortfolio(WidgetTester tester, PolicyRepository repository) =>
+    tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: PortfolioScreen(
+          onOpenProfile: () {},
+          onOpenInsurerInfo: () {},
+          onOpenPlanInfo: () {},
+          onSignOut: () async {},
+          createPolicyRepository: () => repository,
+        ),
+      ),
+    );
+
+PortfolioOverview _overview(
+  List<PremiumDue> dues, {
+  DateTime? asOf,
+  String dueInr = '4743.21',
+  String collectedInr = '125890.75',
+  String lastCollectedInr = '98764.00',
+}) => PortfolioOverview(
+  asOf: asOf ?? DateTime.utc(2026, 12, 10),
+  dueThisMonthInr: dueInr,
+  collectedThisMonthInr: collectedInr,
+  collectedLastMonthInr: lastCollectedInr,
+  activePolicyCount: 42,
+  upcomingDues: dues,
+);
+
+PremiumDue _due(String id, int day) => _dueOn(id, DateTime.utc(2026, 12, day));
+
+PremiumDue _dueOn(String id, DateTime dueOn) => PremiumDue(
   policyId: id,
-  dueOn: DateTime.utc(2026, 12, day),
+  dueOn: dueOn,
   policyholderName: 'Holder $id',
   policyNumber: 'P-$id',
   totalInr: '1581.07',
 );
 
 class _DuesRepository extends Fake implements PolicyRepository {
-  _DuesRepository({required this.load, this.record});
+  _DuesRepository({required this.load, this.record, this.overview});
 
   final Future<List<PremiumDue>> Function(int) load;
   final Future<PremiumPaymentResult> Function(PremiumDue)? record;
+  final PortfolioOverview Function()? overview;
   final windows = <int>[];
   final opened = <String>[];
   final confirmations = <PremiumDue>[];
   Future<void>? detailsReady;
+
+  @override
+  Future<PortfolioOverview> getPortfolioOverview() async =>
+      overview?.call() ?? _overview(const []);
 
   @override
   Future<List<PremiumDue>> listUpcomingDues(int days) {

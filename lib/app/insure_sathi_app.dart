@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../features/auth/auth_repository.dart';
 import '../features/auth/auth_state_controller.dart';
+import '../features/auth/onboarding_screen.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/insurers/insurance_plan_repository.dart';
 import '../features/insurers/insurer_info_screen.dart';
@@ -51,6 +52,7 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
   String? _avatarPath;
   Future<Uint8List?>? _profilePhoto;
   bool _wasLoadingSession = true;
+  bool _showOnboarding = true;
 
   @override
   void initState() {
@@ -97,6 +99,7 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
       if (accountChanged && !completingStartup) {
         // Start with a fresh route stack whenever the active account changes.
         _navigatorKey = GlobalKey<NavigatorState>();
+        if (user == null) _showOnboarding = true;
       }
     });
     if (!accountChanged || completingStartup) return;
@@ -143,6 +146,11 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
     return null;
   }
 
+  static String _profilePhone(User user) {
+    final phone = user.userMetadata?['phone'];
+    return phone is String ? phone.trim() : '';
+  }
+
   void _showGreeting(User user) {
     final displayName =
         _profileName(user) ?? user.email?.split('@').first ?? '';
@@ -169,13 +177,12 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
     final repository = _authController.repository;
     if (user == null || repository == null) return;
 
-    final phone = user.userMetadata?['phone'];
     final photo = _profilePhoto;
     _navigatorKey.currentState?.push<void>(
       MaterialPageRoute<void>(
         builder: (_) => ProfileScreen(
           fullName: _profileName(user) ?? '',
-          phone: phone is String ? phone.trim() : '',
+          phone: _profilePhone(user),
           email: user.email ?? '',
           photo: photo,
           onSave: ({fullName, phone, photo}) => repository.updateProfile(
@@ -233,6 +240,7 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
     if (user != null) {
       return PortfolioScreen(
         profileName: _profileName(user) ?? '',
+        profilePhone: _profilePhone(user),
         profilePhoto: _profilePhoto,
         onOpenProfile: _openProfile,
         onOpenInsurerInfo: _openInsurerInfo,
@@ -250,6 +258,11 @@ class _InsureSathiAppState extends State<InsureSathiApp> {
         body: Center(
           child: CircularProgressIndicator(semanticsLabel: 'Restoring session'),
         ),
+      );
+    }
+    if (_showOnboarding) {
+      return OnboardingScreen(
+        onComplete: () => setState(() => _showOnboarding = false),
       );
     }
     return SignInScreen(authRepository: repository, themeColor: appThemeColor);

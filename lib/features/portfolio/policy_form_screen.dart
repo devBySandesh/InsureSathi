@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/page_header.dart';
+import 'policy_form_values.dart';
 import 'policy_repository.dart';
 import 'policyholder_picker.dart';
 
@@ -101,26 +102,7 @@ class PolicyFormScreen extends StatefulWidget {
 }
 
 class _PolicyFormScreenState extends State<PolicyFormScreen> {
-  static const _monthsPerYear = 12;
-  // The shortest positive term and largest smallint term, in decimal years.
-  static const _minPolicyTermYears = 0.08;
-  static const _maxTermYears = 2730.58;
   static const _totalShareHundredths = 10000;
-  static const _nomineeRelationships = [
-    'Spouse',
-    'Son',
-    'Daughter',
-    'Father',
-    'Mother',
-    'Brother',
-    'Sister',
-    'Grandfather',
-    'Grandmother',
-    'Grandson',
-    'Granddaughter',
-    'Friend',
-    'Other',
-  ];
 
   final _formKey = GlobalKey<FormState>();
   final _policyNumberKey = GlobalKey<FormFieldState<String>>();
@@ -277,7 +259,7 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
 
   void _updateCoverageDates() {
     final start = DateTime.tryParse(_coverageStartDate.text);
-    final termMonths = _parseTermMonths(_policyTermYears.text, minimum: 1);
+    final termMonths = parsePolicyTermMonths(_policyTermYears.text, minimum: 1);
     if (_isLifeInsurance && start != null && termMonths != null) {
       final targetMonth = DateTime.utc(start.year, start.month + termMonths);
       final lastDay = DateTime.utc(targetMonth.year, targetMonth.month + 1, 0);
@@ -315,12 +297,41 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
     return IndianNumberFormatter.stripFormatting(value);
   }
 
-  Future<void> _save(PolicySaveMode mode) async {
-    if (_isSaving) return;
+  Future<PolicySaveMode?> _confirmPolicySave() => showDialog<PolicySaveMode>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      scrollable: true,
+      title: const Text('Save this policy?'),
+      content: const Text(
+        'Once saved, you can’t edit this policy. '
+        'If you’re unsure, save it as a draft.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('Keep Editing'),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(dialogContext).pop(PolicySaveMode.draft),
+          child: const Text('Save as Draft'),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.of(dialogContext).pop(PolicySaveMode.approved),
+          child: const Text('Confirm Save'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _save(PolicySaveMode requestedMode) async {
+    final route = ModalRoute.of(context);
+    if (_isSaving || route == null || !route.isCurrent) return;
     FocusScope.of(context).unfocus();
     final numberField = _policyNumberKey.currentState!;
     final dueDayField = _premiumDueDayKey.currentState!;
-    final invalidField = switch (mode) {
+    final invalidField = switch (requestedMode) {
       PolicySaveMode.draft when !numberField.validate() => numberField,
       PolicySaveMode.draft
           when _premiumDueDay.text.isNotEmpty && !dueDayField.validate() =>
@@ -337,6 +348,11 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
       });
       return;
     }
+
+    final mode = requestedMode == PolicySaveMode.approved
+        ? await _confirmPolicySave()
+        : requestedMode;
+    if (!mounted || !route.isCurrent || _isSaving || mode == null) return;
 
     setState(() {
       _saving = mode;
@@ -369,11 +385,11 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
         'maturity_date': _optionalText(_maturityDate),
         'policy_term_years': _policyTermYears.text,
         'premium_paying_term_years': _premiumPayingTermYears.text,
-        'policy_term_months': _parseTermMonths(
+        'policy_term_months': parsePolicyTermMonths(
           _policyTermYears.text,
           minimum: 1,
         ),
-        'premium_paying_term_months': _parseTermMonths(
+        'premium_paying_term_months': parsePolicyTermMonths(
           _premiumPayingTermYears.text,
           minimum: 0,
         ),
@@ -771,13 +787,10 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
       decoration: _decoration('Premium Frequency', Icons.repeat_outlined),
       validator: (value) =>
           value == null ? 'Select a premium frequency.' : null,
-      items: const [
-        DropdownMenuItem(child: Text('None')),
-        DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
-        DropdownMenuItem(value: 'quarterly', child: Text('Quarterly')),
-        DropdownMenuItem(value: 'half_yearly', child: Text('Half-yearly')),
-        DropdownMenuItem(value: 'annual', child: Text('Annual')),
-        DropdownMenuItem(value: 'single', child: Text('Single Payment')),
+      items: [
+        const DropdownMenuItem(child: Text('None')),
+        for (final frequency in premiumFrequencyLabels.entries)
+          DropdownMenuItem(value: frequency.key, child: Text(frequency.value)),
       ],
       onChanged: _isSaving
           ? null
@@ -935,12 +948,12 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
                   items: [
                     const DropdownMenuItem(child: Text('None')),
                     if (nominee.relationship case final saved?
-                        when !_nomineeRelationships.contains(saved))
+                        when !nomineeRelationships.contains(saved))
                       DropdownMenuItem(
                         value: saved,
                         child: Text(saved, overflow: TextOverflow.ellipsis),
                       ),
-                    for (final relationship in _nomineeRelationships)
+                    for (final relationship in nomineeRelationships)
                       DropdownMenuItem(
                         value: relationship,
                         child: Text(relationship),
@@ -1189,11 +1202,11 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
           requiredError: 'Enter the premium paying term.',
         );
         if (error != null) return error;
-        final policyMonths = _parseTermMonths(
+        final policyMonths = parsePolicyTermMonths(
           _policyTermYears.text,
           minimum: 1,
         );
-        final payingMonths = _parseTermMonths(value, minimum: 0)!;
+        final payingMonths = parsePolicyTermMonths(value, minimum: 0)!;
         return policyMonths != null && payingMonths > policyMonths
             ? 'The premium paying term cannot exceed the policy term.'
             : null;
@@ -1221,25 +1234,13 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
   static String _formatTermYears(Object? value) {
     final months = int.tryParse(value?.toString() ?? '');
     if (months == null) return '';
-    if (months % _monthsPerYear == 0) {
-      return (months ~/ _monthsPerYear).toString();
+    if (months % monthsPerYear == 0) {
+      return (months ~/ monthsPerYear).toString();
     }
     // Two decimal places distinguish every whole month when converted back.
-    return (months / _monthsPerYear)
+    return (months / monthsPerYear)
         .toStringAsFixed(2)
         .replaceFirst(RegExp(r'0$'), '');
-  }
-
-  static int? _parseTermMonths(String? value, {required int minimum}) {
-    final years = double.tryParse(value?.trim() ?? '');
-    final minimumYears = minimum == 0 ? 0 : _minPolicyTermYears;
-    if (years == null ||
-        !years.isFinite ||
-        years < minimumYears ||
-        years > _maxTermYears) {
-      return null;
-    }
-    return (years * _monthsPerYear).round();
   }
 
   static String? _validateTerm(
@@ -1249,8 +1250,8 @@ class _PolicyFormScreenState extends State<PolicyFormScreen> {
   }) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) return requiredError;
-    if (_parseTermMonths(text, minimum: minimum) == null) {
-      final minimumYears = minimum == 0 ? '0' : '$_minPolicyTermYears';
+    if (parsePolicyTermMonths(text, minimum: minimum) == null) {
+      final minimumYears = minimum == 0 ? '0' : '$minPolicyTermYears';
       return 'Enter a term from $minimumYears to 2,730.58 years.';
     }
     return null;

@@ -5,36 +5,10 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
-import 'policy_detail_screen.dart' show IndianNumberFormatter;
+import '../../app/app_branding.dart';
 import 'policy_repository.dart';
-
-const _istOffset = Duration(hours: 5, minutes: 30);
-const _day = Duration(days: 1);
-
-DateTime _istDate(DateTime now) {
-  final local = now.toUtc().add(_istOffset);
-  return DateTime.utc(local.year, local.month, local.day);
-}
-
-String _amount(String? total) => total == null
-    ? 'Amount unavailable'
-    : '₹ ${IndianNumberFormatter.formatIndian(total)}';
-
-String _policyholder(PremiumDue due) =>
-    due.policyholderName ?? 'Policyholder unavailable';
-
-String _timeLeft(Duration remaining) {
-  if (remaining <= Duration.zero) return 'Overdue';
-  if (remaining.inDays > 0) return _remainingLabel(remaining.inDays, 'day');
-  if (remaining.inHours > 0) return _remainingLabel(remaining.inHours, 'hour');
-  if (remaining.inMinutes > 0) {
-    return _remainingLabel(remaining.inMinutes, 'minute');
-  }
-  return 'Under 1 minute left';
-}
-
-String _remainingLabel(int value, String unit) =>
-    '$value $unit${value == 1 ? '' : 's'} left';
+import 'premium_due_card.dart';
+import 'premium_due_clock.dart';
 
 ValueKey<(String, DateTime)> _dueKey(PremiumDue due) =>
     ValueKey((due.policyId, due.dueOn));
@@ -62,9 +36,7 @@ class UpcomingDuesTab extends StatefulWidget {
 }
 
 class _UpcomingDuesTabState extends State<UpcomingDuesTab>
-    with WidgetsBindingObserver {
-  late DateTime _now;
-  Timer? _clock;
+    with WidgetsBindingObserver, PremiumDueClock<UpcomingDuesTab> {
   List<PremiumDue> _dues = const [];
   int _request = 0;
   int? _shownDays;
@@ -76,13 +48,6 @@ class _UpcomingDuesTabState extends State<UpcomingDuesTab>
   @override
   void initState() {
     super.initState();
-    final binding = WidgetsBinding.instance;
-    binding.addObserver(this);
-    _now = widget.now().toUtc();
-    if (binding.lifecycleState == null ||
-        binding.lifecycleState == AppLifecycleState.resumed) {
-      _scheduleClock();
-    }
     unawaited(_loadDues());
   }
 
@@ -96,33 +61,10 @@ class _UpcomingDuesTabState extends State<UpcomingDuesTab>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _clock?.cancel();
-    if (state == AppLifecycleState.resumed) {
-      setState(() => _now = widget.now().toUtc());
-      _scheduleClock();
-      unawaited(_loadDues());
-    }
-  }
+  DateTime readDueClock() => widget.now();
 
-  void _scheduleClock() {
-    const minuteMs = Duration.millisecondsPerMinute;
-    final elapsed = _now.millisecondsSinceEpoch;
-    // One millisecond past the boundary makes the rounded-down label change.
-    final minuteStart = elapsed - elapsed % minuteMs;
-    final nextMinute = DateTime.fromMillisecondsSinceEpoch(
-      minuteStart + (elapsed == minuteStart ? 1 : minuteMs + 1),
-      isUtc: true,
-    );
-    final midnight = _istDate(_now).add(_day).subtract(_istOffset);
-    final nextTick = midnight.isBefore(nextMinute) ? midnight : nextMinute;
-    _clock = Timer(nextTick.difference(_now), () {
-      final previousDate = _istDate(_now);
-      setState(() => _now = widget.now().toUtc());
-      _scheduleClock();
-      if (_istDate(_now) != previousDate) unawaited(_loadDues());
-    });
-  }
+  @override
+  void refreshDuesForCurrentDay() => unawaited(_loadDues());
 
   Future<void> _loadDues() async {
     if (_confirming) {
@@ -212,13 +154,6 @@ class _UpcomingDuesTabState extends State<UpcomingDuesTab>
   }
 
   @override
-  void dispose() {
-    _clock?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Column(
@@ -269,9 +204,12 @@ class _UpcomingDuesTabState extends State<UpcomingDuesTab>
             ),
           ),
         Expanded(
-          child: ListView.builder(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
             itemCount: _dues.length,
-            findChildIndexCallback: (key) {
+            separatorBuilder: (_, _) =>
+                const SizedBox(height: PremiumDueCard.gap),
+            findItemIndexCallback: (key) {
               final index = _dues.indexWhere((due) => _dueKey(due) == key);
               return index < 0 ? null : index;
             },
@@ -284,10 +222,6 @@ class _UpcomingDuesTabState extends State<UpcomingDuesTab>
                       if (await _confirmPayment(due)) _removePaid(due);
                     }
                   : null;
-              final remaining = due.dueOn
-                  .add(_day)
-                  .subtract(_istOffset)
-                  .difference(_now);
               return Dismissible(
                 key: _dueKey(due),
                 direction: canRecord
@@ -321,9 +255,9 @@ class _UpcomingDuesTabState extends State<UpcomingDuesTab>
                             const CustomSemanticsAction(label: 'Mark as paid'):
                                 markPaid,
                           },
-                    child: _DueRow(
+                    child: PremiumDueCard(
                       due: due,
-                      remaining: remaining,
+                      remaining: timeLeftFor(due),
                       isOpening: due.policyId == widget.openingPolicyId,
                       onTap: openDetail == null
                           ? null
@@ -340,127 +274,14 @@ class _UpcomingDuesTabState extends State<UpcomingDuesTab>
   }
 
   Widget _swipeBackground(AlignmentDirectional alignment) {
-    final colors = Theme.of(context).colorScheme;
     return Container(
       alignment: alignment,
-      color: colors.tertiaryContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Icon(Icons.check, color: colors.onTertiaryContainer),
-    );
-  }
-}
-
-class _DueRow extends StatelessWidget {
-  const _DueRow({
-    required this.due,
-    required this.remaining,
-    required this.isOpening,
-    required this.onTap,
-  });
-
-  final PremiumDue due;
-  final Duration remaining;
-  final bool isOpening;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final number = due.policyNumber?.trim() ?? '';
-    final detailsTooltip = number.isEmpty
-        ? 'Open policy details'
-        : 'Open policy details for $number';
-    final urgency =
-        0.9 *
-        (1 -
-            (remaining.inMilliseconds / const Duration(days: 15).inMilliseconds)
-                .clamp(0.0, 1.0));
-    final timeColor = remaining <= Duration.zero
-        ? colors.error
-        : Color.lerp(colors.onSurfaceVariant, colors.error, urgency)!;
-
-    final identity = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          _policyholder(due),
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        Text(
-          number.isEmpty ? 'Policy number unavailable' : number,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.onSurfaceVariant,
-          ),
-        ),
-      ],
-    );
-    final summary = Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(_amount(due.totalInr), textAlign: TextAlign.end),
-        Text(
-          _timeLeft(remaining),
-          textAlign: TextAlign.end,
-          style: theme.textTheme.bodySmall?.copyWith(color: timeColor),
-        ),
-      ],
-    );
-
-    return Material(
-      color: colors.surface,
-      child: Column(
-        children: [
-          InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) =>
-                          constraints.maxWidth < 270 ||
-                              MediaQuery.textScalerOf(context).scale(14) > 21
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                identity,
-                                const SizedBox(height: 8),
-                                summary,
-                              ],
-                            )
-                          : Row(
-                              children: [
-                                Expanded(flex: 3, child: identity),
-                                const SizedBox(width: 12),
-                                Flexible(flex: 2, child: summary),
-                              ],
-                            ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: isOpening ? null : detailsTooltip,
-                    onPressed: onTap,
-                    icon: isOpening
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              semanticsLabel: 'Loading policy details',
-                            ),
-                          )
-                        : const Icon(Icons.info_outline),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const Divider(height: 1),
-        ],
+      decoration: const BoxDecoration(
+        color: appGreen,
+        borderRadius: PremiumDueCard.borderRadius,
       ),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: const Icon(Icons.check, color: appSurfaceColor),
     );
   }
 }
@@ -510,10 +331,10 @@ class _PaymentDialogState extends State<_PaymentDialog> {
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(_policyholder(due)),
+            Text(duePolicyholderLabel(due)),
             Text(due.policyNumber!),
             Text('Due ${date.day}/${date.month}/${date.year}'),
-            Text(_amount(due.totalInr)),
+            Text(premiumAmountLabel(due.totalInr)),
             if (_failed) ...[
               const SizedBox(height: 12),
               Text(

@@ -3,6 +3,8 @@ import 'dart:ui' show ImageFilter, SemanticsRole, lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_branding.dart';
+
 class PortfolioNavigationBar extends StatelessWidget {
   const PortfolioNavigationBar({
     super.key,
@@ -11,11 +13,7 @@ class PortfolioNavigationBar extends StatelessWidget {
   });
 
   static const destinations = [
-    (
-      label: 'Upcoming Dues',
-      icon: Icons.calendar_today_outlined,
-      selectedIcon: Icons.calendar_today,
-    ),
+    (label: 'Home', icon: Icons.home_outlined, selectedIcon: Icons.home),
     (label: 'Active', icon: Icons.policy_outlined, selectedIcon: Icons.policy),
     (
       label: 'Drafts',
@@ -58,7 +56,7 @@ class PortfolioNavigationBar extends StatelessWidget {
                 borderRadius: radius,
                 boxShadow: [
                   BoxShadow(
-                    color: Color(0x360B1723),
+                    color: Color(0x362C2A28),
                     blurRadius: 20,
                     offset: Offset(0, 7),
                   ),
@@ -180,7 +178,7 @@ class PortfolioNavigationBar extends StatelessWidget {
                           width: diameter * .76,
                           height: diameter * .76,
                           decoration: BoxDecoration(
-                            color: colors.primary.withValues(alpha: weight),
+                            color: appGreen.withValues(alpha: weight),
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
@@ -189,8 +187,8 @@ class PortfolioNavigationBar extends StatelessWidget {
                                 : destination.icon,
                             size: math.min(22.0, diameter * .44),
                             color: Color.lerp(
-                              colors.secondary,
-                              colors.onPrimary,
+                              colors.secondaryContainer,
+                              appSurfaceColor,
                               weight,
                             ),
                           ),

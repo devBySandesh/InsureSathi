@@ -36,8 +36,8 @@ class AccountForm extends StatefulWidget {
 
 class _AccountFormState extends State<AccountForm> {
   static const _ink = appTextColor;
-  static const _muted = Color(0xFF696C71);
-  static const _border = Color(0xFFE8E9EB);
+  static const _muted = appMutedTextColor;
+  static const _border = appSandColor;
   static const _bodyStyle = TextStyle(
     fontSize: 14,
     letterSpacing: 0,
@@ -214,9 +214,9 @@ class _AccountFormState extends State<AccountForm> {
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
     final googleButtonStyle = OutlinedButton.styleFrom(
-      backgroundColor: Colors.white,
+      backgroundColor: appSurfaceColor,
       foregroundColor: _ink,
-      disabledBackgroundColor: Colors.white,
+      disabledBackgroundColor: appSurfaceColor,
       disabledForegroundColor: _ink,
       disabledIconColor: _ink,
       textStyle: buttonTextStyle,
@@ -328,8 +328,8 @@ class _AccountFormState extends State<AccountForm> {
           child: FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Colors.transparent,
-              foregroundColor: Colors.white,
-              disabledForegroundColor: Colors.white70,
+              foregroundColor: appBackgroundColor,
+              disabledForegroundColor: appBackgroundColor.withValues(alpha: .7),
               minimumSize: buttonSize,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               shape: buttonShape,
@@ -461,7 +461,7 @@ class _AccountFormState extends State<AccountForm> {
           hintText: hint,
           hintStyle: _bodyStyle,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: appSurfaceColor,
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,

@@ -93,6 +93,35 @@ class PremiumDue {
       (policyNumber?.trim().isNotEmpty ?? false) && totalInr != null;
 }
 
+class PortfolioOverview {
+  const PortfolioOverview({
+    required this.asOf,
+    required this.dueThisMonthInr,
+    required this.collectedThisMonthInr,
+    required this.collectedLastMonthInr,
+    required this.activePolicyCount,
+    required this.upcomingDues,
+  });
+
+  PortfolioOverview.fromRow(Map<String, dynamic> row)
+    : asOf = DateTime.parse('${row['as_of']}T00:00:00Z'),
+      dueThisMonthInr = row['due_this_month_inr'] as String?,
+      collectedThisMonthInr = row['collected_this_month_inr'] as String,
+      collectedLastMonthInr = row['collected_last_month_inr'] as String,
+      activePolicyCount = row['active_policy_count'] as int,
+      upcomingDues = (row['upcoming_dues'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(PremiumDue.fromRow)
+          .toList();
+
+  final DateTime asOf;
+  final String? dueThisMonthInr;
+  final String collectedThisMonthInr;
+  final String collectedLastMonthInr;
+  final int activePolicyCount;
+  final List<PremiumDue> upcomingDues;
+}
+
 enum PremiumPaymentResult { recorded, alreadyRecorded, stale, unavailable }
 
 class PolicyRepository {
@@ -103,6 +132,11 @@ class PolicyRepository {
   Future<List<ActivePolicy>> listActive() => _listPolicies('approved');
 
   Future<List<ActivePolicy>> listArchived() => _listPolicies('archived');
+
+  Future<PortfolioOverview> getPortfolioOverview() async =>
+      PortfolioOverview.fromRow(
+        await _client.rpc<Map<String, dynamic>>('get_portfolio_overview'),
+      );
 
   Future<List<PremiumDue>> listUpcomingDues(int days) async {
     final dues = <PremiumDue>[];
@@ -340,6 +374,9 @@ class PolicyRepository {
 
   Future<bool> deleteDraft(String id) async =>
       _client.rpc<bool>('delete_policy_draft', params: {'p_policy_id': id});
+
+  Future<int> importDrafts(List<Map<String, dynamic>> drafts) =>
+      _client.rpc<int>('import_policy_drafts', params: {'p_drafts': drafts});
 
   static Map<String, dynamic> _draftFromRow(
     Map<String, dynamic> row,

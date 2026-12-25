@@ -9,6 +9,79 @@ import 'package:insure_sathi/features/portfolio/portfolio_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('active policy search reuses the loaded list across tab visits', (
+    tester,
+  ) async {
+    const label = 'Search by name or policy number';
+    final repository = _TestPolicyRepository()
+      ..activePolicies.addAll(const [
+        ActivePolicy(
+          id: 'first',
+          policyNumber: 'LIFE.123',
+          policyholderName: 'Ananya Rao',
+        ),
+        ActivePolicy(id: 'second', policyNumber: 'LIFE-123'),
+      ])
+      ..archivedPolicies.add(
+        const ActivePolicy(id: 'archived', policyNumber: 'OLD-123'),
+      );
+    await _openPortfolioTab(tester, repository, 'Active');
+
+    await _enter(tester, label, ' rAO ');
+    expect(find.text('LIFE.123'), findsOneWidget);
+    expect(find.text('LIFE-123'), findsNothing);
+
+    await _enter(tester, label, 'fe-12');
+    expect(find.text('LIFE-123'), findsOneWidget);
+    expect(find.text('LIFE.123'), findsNothing);
+
+    await _enter(tester, label, '.12');
+    expect(find.text('LIFE.123'), findsOneWidget);
+    expect(find.text('LIFE-123'), findsNothing);
+
+    await _enter(tester, label, 'OLD-123');
+    expect(find.text('No matching active policies.'), findsOneWidget);
+    await _tapVisible(tester, find.byTooltip('Clear search'));
+    expect(find.text('LIFE.123'), findsOneWidget);
+    expect(find.text('LIFE-123'), findsOneWidget);
+
+    await _tapVisible(tester, _tab('Archived'));
+    expect(_field(label), findsNothing);
+    expect(find.text('OLD-123'), findsOneWidget);
+    await _tapVisible(tester, _tab('Active'));
+    expect(find.text('LIFE.123'), findsOneWidget);
+    expect(repository.activePolicyLoads, 1);
+  });
+
+  testWidgets('active policy search stays applied after refresh and retry', (
+    tester,
+  ) async {
+    const label = 'Search by name or policy number';
+    final repository = _TestPolicyRepository()
+      ..activePolicies.add(
+        const ActivePolicy(id: 'first', policyNumber: 'A-1'),
+      );
+    await _openPortfolioTab(tester, repository, 'Active');
+    await _enter(tester, label, 'b-2');
+    expect(find.text('No matching active policies.'), findsOneWidget);
+
+    repository.failActivePolicyLoad = true;
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load active policies.'), findsOneWidget);
+    expect(repository.activePolicyLoads, 2);
+
+    repository
+      ..failActivePolicyLoad = false
+      ..activePolicies.add(
+        const ActivePolicy(id: 'second', policyNumber: 'B-2'),
+      );
+    await _tapVisible(tester, find.text('Retry'));
+    expect(find.text('B-2'), findsOneWidget);
+    expect(find.text('A-1'), findsNothing);
+    expect(repository.activePolicyLoads, 3);
+  });
+
   testWidgets('a policy moves between Active and Archived through its menu', (
     tester,
   ) async {
@@ -27,6 +100,8 @@ void main() {
         'riders': [],
       });
     await _openPortfolioTab(tester, repository, 'Active');
+    await _enter(tester, 'Search by name or policy number', 'p-01');
+    expect(repository.activePolicyLoads, 1);
     final row = find.widgetWithText(InkWell, 'P-01');
     final menu = find.byTooltip('Policy actions');
     final archiveItem = find.text('Archive policy');
@@ -50,6 +125,7 @@ void main() {
     await _tapVisible(tester, archiveButton);
     expect(repository.policyArchiveRequests, [('policy-id', true)]);
     expect(find.text('No active policies yet.'), findsOneWidget);
+    expect(repository.activePolicyLoads, 2);
 
     await _tapVisible(tester, _tab('Archived'));
     await _tapVisible(tester, row);
@@ -63,8 +139,10 @@ void main() {
       ('policy-id', false),
     ]);
     expect(find.text('No archived policies yet.'), findsOneWidget);
+    expect(repository.activePolicyLoads, 2);
     await _tapVisible(tester, _tab('Active'));
     expect(row, findsOneWidget);
+    expect(repository.activePolicyLoads, 3);
   });
 
   testWidgets('draft deletion confirms and can be retried after an error', (
@@ -111,7 +189,7 @@ void main() {
     expect(find.text('Draft deleted.'), findsOneWidget);
   });
 
-  testWidgets('the tapped new draft button shows progress and allows retry', (
+  testWidgets('the draft menu shows progress and allows retry for New Draft', (
     tester,
   ) async {
     final failedLoad = Completer<PolicyDraftOptions>();
@@ -119,7 +197,7 @@ void main() {
       ..optionsResponse = failedLoad.future;
     await _openPortfolioTab(tester, repository, 'Drafts');
     final newDraft = find.byWidgetPredicate(
-      (widget) => widget is IconButton && widget.tooltip == 'New Draft',
+      (widget) => widget is IconButton && widget.tooltip == 'Draft actions',
     );
     final createDraft = find.ancestor(
       of: find.text('Create new draft'),
@@ -127,8 +205,10 @@ void main() {
     );
     final progress = find.byType(CircularProgressIndicator);
 
-    await tester.tap(newDraft);
+    await _tapVisible(tester, newDraft);
+    await tester.tap(find.text('New Draft'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.descendant(of: newDraft, matching: progress), findsOneWidget);
     expect(progress, findsOneWidget);
     expect(tester.widget<IconButton>(newDraft).onPressed, isNull);
@@ -248,7 +328,7 @@ void main() {
     final baseAmount = find.text('₹ 1,500.25');
     expect(find.descendant(of: base, matching: baseAmount), findsOneWidget);
     expect(
-      find.descendant(of: total, matching: find.text('₹ 1,581.07')),
+      find.descendant(of: total, matching: find.text('Rs. 1,581.07')),
       findsOneWidget,
     );
     expect(tester.getRect(base).bottom, lessThan(tester.getRect(total).top));
@@ -264,7 +344,10 @@ void main() {
         ),
       ),
     );
-    expect(find.descendant(of: total, matching: baseAmount), findsOneWidget);
+    expect(
+      find.descendant(of: total, matching: find.text('Rs. 1,500.25')),
+      findsOneWidget,
+    );
 
     await tester.pumpWidget(
       MaterialApp(
@@ -338,8 +421,8 @@ void main() {
     expect(whatsapp.path, '/919876543210');
     expect(
       whatsapp.queryParameters['text'],
-      'Hi Asha, your premium of ₹ 1,581.07 for policy number P/01 is due '
-      'on 28/2/2027. Please ignore this message if you have already paid. Thank you.',
+      'Hi Asha, your premium of Rs. 1,581.07 for policy number P/01 is due '
+      'on 28/2/2027. Please ignore if already paid. Thank you.',
     );
 
     await showPolicy();
@@ -540,7 +623,9 @@ void main() {
   testWidgets('Save Policy validates terms before moving the draft to Active', (
     tester,
   ) async {
+    const holder = Policyholder(id: 'holder-id', name: 'Sample Policyholder');
     final repository = _TestPolicyRepository()
+      ..holders.add(holder)
       ..draft = {
         'id': 'draft-id',
         'policy_number': '100001',
@@ -550,10 +635,7 @@ void main() {
         'installment_premium_inr': 1500,
         'premium_frequency': 'annual',
         'next_premium_due_date': '2025-01-31',
-        'selected_policyholder': const Policyholder(
-          id: 'holder-id',
-          name: 'Sample Policyholder',
-        ),
+        'selected_policyholder': holder,
         'policy_riders': [
           {'name': 'Accident cover', 'installment_premium_inr': '50.25'},
         ],
@@ -569,7 +651,10 @@ void main() {
           },
         ],
       };
-    await _openPortfolioTab(tester, repository, 'Drafts');
+    await _openPortfolioTab(tester, repository, 'Active');
+    expect(find.text('No active policies yet.'), findsOneWidget);
+    expect(repository.activePolicyLoads, 1);
+    await _tapVisible(tester, _tab('Drafts'));
     await tester.tap(find.text('100001'));
     await tester.pumpAndSettle();
     expect(find.text('Rider coverage starts on 2024-01-31.'), findsOneWidget);
@@ -607,9 +692,20 @@ void main() {
     expect(repository.saves, isEmpty);
 
     await _enter(tester, 'Premium Due Date', '1');
-    await tester.tap(find.text('Save Policy'));
-    await tester.pumpAndSettle();
-    expect(repository.saves, [PolicySaveMode.approved]);
+    await _tapVisible(tester, find.text('Save Policy'));
+    expect(repository.saves, isEmpty);
+    await _tapVisible(tester, find.text('Keep Editing'));
+    expect(repository.saves, isEmpty);
+    expect(find.byType(PolicyFormScreen), findsOneWidget);
+
+    await _tapVisible(tester, find.text('Save Policy'));
+    await _tapVisible(tester, find.text('Save as Draft'));
+    expect(repository.saves, [PolicySaveMode.draft]);
+    await _tapVisible(tester, find.text('100001'));
+
+    await _tapVisible(tester, find.text('Save Policy'));
+    await _tapVisible(tester, find.text('Confirm Save'));
+    expect(repository.saves, [PolicySaveMode.draft, PolicySaveMode.approved]);
     expect(repository.lastSaved?['premium_paying_term_months'], 96);
     expect(repository.lastSaved?['coverage_end_date'], '2034-01-31');
     expect(repository.lastSaved?['premium_due_day'], 1);
@@ -618,7 +714,9 @@ void main() {
     expect(repository.lastSaved?['policy_riders'], isEmpty);
     expect(find.byType(PolicyFormScreen), findsNothing);
     expect(find.text('Policy saved.'), findsOneWidget);
+    await _enter(tester, 'Search by name or policy number', '00001');
     expect(find.text('100001'), findsOneWidget);
+    expect(repository.activePolicyLoads, 2);
 
     await tester.tap(_tab('Drafts'));
     await tester.pumpAndSettle();
@@ -669,7 +767,8 @@ void main() {
       await _tapVisible(tester, find.text('Discard'));
       expect(repository.saves, isEmpty);
 
-      await _tapVisible(tester, find.byTooltip('New Draft'));
+      await _tapVisible(tester, find.byTooltip('Draft actions'));
+      await _tapVisible(tester, find.text('New Draft'));
       await _enter(tester, 'Policy Number', '100002');
       await _tapVisible(tester, find.text('Add Policyholder'));
       await _enter(tester, 'Search by name', ' RIYA ');
@@ -737,6 +836,8 @@ class _TestPolicyRepository extends Fake implements PolicyRepository {
   final policyArchiveRequests = <(String, bool)>[];
   final detailRequests = <String>[];
   final draftDeleteRequests = <String>[];
+  int activePolicyLoads = 0;
+  bool failActivePolicyLoad = false;
   Map<String, dynamic>? draft;
   Map<String, dynamic>? lastSaved;
   Future<PolicyDraftOptions>? optionsResponse;
@@ -766,13 +867,24 @@ class _TestPolicyRepository extends Fake implements PolicyRepository {
   }
 
   @override
-  Future<List<ActivePolicy>> listActive() async => activePolicies;
+  Future<List<ActivePolicy>> listActive() async {
+    activePolicyLoads++;
+    if (failActivePolicyLoad) throw StateError('Active policies unavailable');
+    return List.of(activePolicies);
+  }
 
   @override
   Future<List<ActivePolicy>> listArchived() async => archivedPolicies;
 
   @override
-  Future<List<PremiumDue>> listUpcomingDues(int days) async => const [];
+  Future<PortfolioOverview> getPortfolioOverview() async => PortfolioOverview(
+    asOf: DateTime.utc(2026, 12, 10),
+    dueThisMonthInr: '0.00',
+    collectedThisMonthInr: '0.00',
+    collectedLastMonthInr: '0.00',
+    activePolicyCount: activePolicies.length,
+    upcomingDues: const [],
+  );
 
   @override
   Future<bool> setPolicyArchived(String id, {required bool archived}) async {

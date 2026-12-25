@@ -5,15 +5,18 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/page_header.dart';
 import 'policy_form_screen.dart';
 import 'policy_detail_screen.dart';
+import 'policy_import_screen.dart';
 import 'policy_repository.dart';
 import 'portfolio_drawer.dart';
+import 'portfolio_home.dart';
 import 'portfolio_navigation_bar.dart';
-import 'upcoming_dues_tab.dart';
+import 'upcoming_dues_screen.dart';
 
 class PortfolioScreen extends StatefulWidget {
   const PortfolioScreen({
     super.key,
     this.profileName = '',
+    this.profilePhone = '',
     this.profilePhoto,
     required VoidCallback this.onOpenProfile,
     required VoidCallback this.onOpenInsurerInfo,
@@ -24,6 +27,7 @@ class PortfolioScreen extends StatefulWidget {
 
   const PortfolioScreen.restoringSession({super.key})
     : profileName = '',
+      profilePhone = '',
       profilePhoto = null,
       onOpenProfile = null,
       onOpenInsurerInfo = null,
@@ -32,6 +36,7 @@ class PortfolioScreen extends StatefulWidget {
       createPolicyRepository = null;
 
   final String profileName;
+  final String profilePhone;
   final Future<Uint8List?>? profilePhoto;
   final VoidCallback? onOpenProfile;
   final VoidCallback? onOpenInsurerInfo;
@@ -45,19 +50,26 @@ class PortfolioScreen extends StatefulWidget {
 
 enum _PolicyFormSource { newDraftButton, emptyStateButton, savedDraft }
 
+enum _DraftAction { newDraft, importCsv }
+
 class _PortfolioScreenState extends State<PortfolioScreen> {
   int _tab = 0;
   int _dueDays = 15;
   bool _isSigningOut = false;
+  bool _isDraftMenuOpen = false;
+  bool _isPolicyImportOpen = false;
   ({_PolicyFormSource source, String? draftId})? _openingPolicyForm;
   String? _openingPolicyId;
   String? _deletingDraftId;
-  int _policyListRevision = 0;
+  final _policyListRevision = ValueNotifier(0);
   late final _policyRepository = widget.createPolicyRepository!();
+  Future<List<ActivePolicy>>? _activePolicies;
   Future<List<Map<String, dynamic>>>? _drafts;
 
   bool get _isOpeningPolicyScreen =>
-      _openingPolicyForm != null || _openingPolicyId != null;
+      _openingPolicyForm != null ||
+      _openingPolicyId != null ||
+      _isPolicyImportOpen;
   bool get _isDraftActionPending =>
       _isOpeningPolicyScreen || _deletingDraftId != null;
 
@@ -72,6 +84,12 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     if (_tab == 2 && widget.createPolicyRepository != null) {
       _drafts ??= _loadDrafts();
     }
+  }
+
+  @override
+  void dispose() {
+    _policyListRevision.dispose();
+    super.dispose();
   }
 
   void _showMessage(String message) {
@@ -95,6 +113,14 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   Future<List<Map<String, dynamic>>> _loadDrafts() async =>
       _policyRepository.listDrafts();
+
+  Future<List<ActivePolicy>> _refreshActivePolicies() =>
+      _activePolicies = _policyRepository.listActive();
+
+  void _invalidatePolicyLists() {
+    _activePolicies = null;
+    _policyListRevision.value++;
+  }
 
   void _selectTab(int index) {
     setState(() {
@@ -143,6 +169,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       if (!mounted || saved == null) return;
       if (saved == PolicySaveMode.approved) {
         setState(() {
+          _invalidatePolicyLists();
           _drafts = null;
           _tab = 1;
         });
@@ -208,41 +235,80 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     );
   }
 
+  Future<void> _openPolicyImport() async {
+    if (_isDraftActionPending) return;
+    setState(() => _isPolicyImportOpen = true);
+    final result = await Navigator.of(context).push<PolicyImportResult>(
+      MaterialPageRoute(
+        builder: (_) => PolicyImportScreen(repository: _policyRepository),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      _isPolicyImportOpen = false;
+      _drafts = _loadDrafts();
+    });
+    if (result == null) return;
+
+    final (imported: imported, skipped: skipped) = result;
+    final summary = imported == 1
+        ? 'Imported 1 draft.'
+        : 'Imported $imported drafts.';
+    _showMessage(
+      skipped == 0
+          ? summary
+          : '$summary Skipped $skipped matching ${skipped == 1 ? 'policy' : 'policies'}.',
+    );
+  }
+
   Future<bool> _setPolicyArchived(String policyId, bool archived) async {
     final changed = await _policyRepository.setPolicyArchived(
       policyId,
       archived: archived,
     );
     if (changed && mounted) {
-      setState(() => _policyListRevision++);
+      setState(_invalidatePolicyLists);
       _showMessage(archived ? 'Policy archived.' : 'Policy restored.');
     }
     return changed;
   }
 
-  Future<void> _openPolicyDetail(String policyId, bool archived) async {
+  Future<void> _openPolicyDetail(
+    String policyId,
+    bool archived, {
+    BuildContext? from,
+  }) async {
     if (_isOpeningPolicyScreen) return;
+    final launchContext = from ?? context;
     setState(() => _openingPolicyId = policyId);
     try {
       final details = await (archived
           ? _policyRepository.getArchivedPolicyDetails(policyId)
           : _policyRepository.getActivePolicyDetails(policyId));
-      if (!mounted) return;
+      if (!mounted ||
+          !launchContext.mounted ||
+          ModalRoute.of(launchContext)?.isCurrent != true) {
+        return;
+      }
       if (details == null) {
         _showMessage('Could not load policy details (null returned).');
         return;
       }
-      await Navigator.of(context).push(
+      await Navigator.of(launchContext).push<void>(
         MaterialPageRoute(
           builder: (_) => PolicyDetailScreen(
             policy: details,
+            agent: (name: widget.profileName, phone: widget.profilePhone),
             onSetArchived: (archived) => _setPolicyArchived(policyId, archived),
           ),
         ),
       );
     } catch (e, stackTrace) {
-      if (!mounted) return;
-      _showMessage('Error loading policy details: $e');
+      if (mounted &&
+          launchContext.mounted &&
+          ModalRoute.of(launchContext)?.isCurrent == true) {
+        _showMessage('Error loading policy details: $e');
+      }
       print('Error in _openPolicyDetail: $e');
       print('StackTrace: $stackTrace');
     } finally {
@@ -250,17 +316,32 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     }
   }
 
+  Future<void> _openUpcomingDues() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => UpcomingDuesScreen(
+        repository: _policyRepository,
+        policyRevision: _policyListRevision,
+        initialDays: _dueDays,
+        onDaysChanged: (days) => _dueDays = days,
+        onOpenDetail: (context, id) =>
+            _openPolicyDetail(id, false, from: context),
+      ),
+    ),
+  );
+
   Widget _buildTabBody(int tabIndex) {
     switch (tabIndex) {
       case 1:
       case 3:
         final archived = tabIndex == 3;
         return _SavedPoliciesTab(
-          key: ValueKey((archived, _policyListRevision)),
+          key: ValueKey(archived),
           archived: archived,
+          policyRevision: _policyListRevision.value,
           loadPolicies: archived
               ? _policyRepository.listArchived
-              : _policyRepository.listActive,
+              : () => _activePolicies ?? _refreshActivePolicies(),
+          refreshPolicies: archived ? null : _refreshActivePolicies,
           onOpenDetail: _isOpeningPolicyScreen
               ? null
               : (policy) => _openPolicyDetail(policy.id, archived),
@@ -269,10 +350,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       case 2:
         return _buildDrafts();
       default:
-        return UpcomingDuesTab(
-          days: _dueDays,
-          policyRevision: _policyListRevision,
+        return PortfolioHome(
+          policyRevision: _policyListRevision.value,
           repository: _policyRepository,
+          onViewAll: _openUpcomingDues,
           openingPolicyId: _openingPolicyId,
           onOpenDetail: _isOpeningPolicyScreen
               ? null
@@ -402,44 +483,67 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     );
   }
 
+  Widget _buildDraftMenu() {
+    final colors = Theme.of(context).colorScheme;
+    return PopupMenuButton<_DraftAction>(
+      tooltip: _isDraftMenuOpen ? 'Close draft actions' : 'Draft actions',
+      enabled: !_isDraftActionPending,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
+      color: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 8,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      icon: _openingPolicyForm?.source == _PolicyFormSource.newDraftButton
+          ? const SizedBox.square(dimension: 22, child: _newDraftProgress)
+          : AnimatedRotation(
+              turns: _isDraftMenuOpen ? 0.125 : 0,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeInOut,
+              child: const Icon(Icons.add),
+            ),
+      onOpened: () => setState(() => _isDraftMenuOpen = true),
+      onCanceled: () => setState(() => _isDraftMenuOpen = false),
+      onSelected: (action) {
+        setState(() => _isDraftMenuOpen = false);
+        switch (action) {
+          case _DraftAction.newDraft:
+            _openPolicyForm(_PolicyFormSource.newDraftButton);
+          case _DraftAction.importCsv:
+            _openPolicyImport();
+        }
+      },
+      itemBuilder: (_) => const [
+        PopupMenuItem(
+          value: _DraftAction.newDraft,
+          child: Row(
+            spacing: 12,
+            children: [Icon(Icons.note_add_outlined), Text('New Draft')],
+          ),
+        ),
+        PopupMenuItem(
+          value: _DraftAction.importCsv,
+          child: Row(
+            spacing: 12,
+            children: [Icon(Icons.upload_file_outlined), Text('Import CSV')],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasSession = widget.onSignOut != null;
     final canSignOut = hasSession && !_isSigningOut;
     return Scaffold(
-      extendBody: true,
+      extendBody: _tab != 0,
       appBar: PageHeader(
         title: PortfolioNavigationBar.destinations[_tab].label,
-        actions: [
-          if (hasSession && _tab == 0)
-            PopupMenuButton<int>(
-              tooltip: 'Filter upcoming dues ($_dueDays days selected)',
-              icon: const Icon(Icons.filter_list),
-              onSelected: (days) => setState(() => _dueDays = days),
-              itemBuilder: (_) => [
-                for (final days in [15, 7])
-                  CheckedPopupMenuItem(
-                    value: days,
-                    checked: _dueDays == days,
-                    child: Text('Due in $days days'),
-                  ),
-              ],
-            ),
-          if (hasSession && _tab == 2)
-            IconButton(
-              tooltip: 'New Draft',
-              onPressed: _isDraftActionPending
-                  ? null
-                  : () => _openPolicyForm(_PolicyFormSource.newDraftButton),
-              icon:
-                  _openingPolicyForm?.source == _PolicyFormSource.newDraftButton
-                  ? const SizedBox.square(
-                      dimension: 22,
-                      child: _newDraftProgress,
-                    )
-                  : const Icon(Icons.add),
-            ),
-        ],
+        actions: [if (hasSession && _tab == 2) _buildDraftMenu()],
       ),
       drawer: PortfolioDrawer(
         profileName: widget.profileName,
@@ -468,13 +572,17 @@ class _SavedPoliciesTab extends StatefulWidget {
   const _SavedPoliciesTab({
     super.key,
     required this.archived,
+    required this.policyRevision,
     required this.loadPolicies,
+    this.refreshPolicies,
     required this.onOpenDetail,
     required this.openingPolicyId,
   });
 
   final bool archived;
+  final int policyRevision;
   final Future<List<ActivePolicy>> Function() loadPolicies;
+  final Future<List<ActivePolicy>> Function()? refreshPolicies;
   final void Function(ActivePolicy)? onOpenDetail;
   final String? openingPolicyId;
 
@@ -483,7 +591,9 @@ class _SavedPoliciesTab extends StatefulWidget {
 }
 
 class _SavedPoliciesTabState extends State<_SavedPoliciesTab> {
+  final _search = TextEditingController();
   late Future<List<ActivePolicy>> _policies;
+  RegExp? _searchPattern;
 
   @override
   void initState() {
@@ -492,45 +602,100 @@ class _SavedPoliciesTabState extends State<_SavedPoliciesTab> {
   }
 
   @override
+  void didUpdateWidget(_SavedPoliciesTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.policyRevision != widget.policyRevision) {
+      _policies = widget.loadPolicies();
+    }
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _searchPolicies(String value) {
+    final query = value.trim();
+    setState(() {
+      _searchPattern = query.isEmpty
+          ? null
+          : RegExp(RegExp.escape(query), caseSensitive: false, unicode: true);
+    });
+  }
+
+  Future<void> _refresh() async {
+    final policies = (widget.refreshPolicies ?? widget.loadPolicies)();
+    setState(() {
+      _policies = policies;
+    });
+    try {
+      await policies;
+    } catch (_) {
+      // The FutureBuilder displays the error and offers a retry.
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final openDetail = widget.onOpenDetail;
     final statusLabel = widget.archived ? 'archived' : 'active';
-    return FutureBuilder(
+    final physics = widget.archived
+        ? null
+        : const AlwaysScrollableScrollPhysics();
+    final policyList = FutureBuilder<List<ActivePolicy>>(
       future: _policies,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return CircularProgressIndicator(
-            semanticsLabel: 'Loading $statusLabel policies',
+          return Center(
+            child: CircularProgressIndicator(
+              semanticsLabel: 'Loading $statusLabel policies',
+            ),
           );
         }
         if (snapshot.hasError) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Could not load $statusLabel policies.'),
-              TextButton(
-                onPressed: () => setState(() {
-                  _policies = widget.loadPolicies();
-                }),
-                child: const Text('Retry'),
-              ),
-            ],
-          );
-        }
-
-        final policies = snapshot.requireData;
-        if (policies.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              'No $statusLabel policies yet.',
-              textAlign: TextAlign.center,
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Could not load $statusLabel policies.'),
+                TextButton(onPressed: _refresh, child: const Text('Retry')),
+              ],
             ),
           );
         }
 
+        final allPolicies = snapshot.requireData;
+        final search = _searchPattern;
+        final policies = search == null
+            ? allPolicies
+            : [
+                for (final policy in allPolicies)
+                  if (search.hasMatch(policy.policyNumber) ||
+                      search.hasMatch(policy.policyholderName ?? ''))
+                    policy,
+              ];
+        if (policies.isEmpty) {
+          final emptyState = Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              allPolicies.isEmpty
+                  ? 'No $statusLabel policies yet.'
+                  : 'No matching active policies.',
+              textAlign: TextAlign.center,
+            ),
+          );
+          return widget.archived
+              ? emptyState
+              : ListView(physics: physics, children: [emptyState]);
+        }
+
         return ListView.builder(
-          key: PageStorageKey('$statusLabel-policies'),
+          key: search == null
+              ? PageStorageKey('$statusLabel-policies')
+              : ValueKey(search.pattern),
+          physics: physics,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           itemCount: policies.length,
           itemBuilder: (context, index) {
             final policy = policies[index];
@@ -598,6 +763,38 @@ class _SavedPoliciesTabState extends State<_SavedPoliciesTab> {
           },
         );
       },
+    );
+    if (widget.archived) return policyList;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: TextField(
+            controller: _search,
+            onChanged: _searchPolicies,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              labelText: 'Search by name or policy number',
+              border: const OutlineInputBorder(),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _search.clear();
+                        _searchPolicies('');
+                      },
+                    ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(onRefresh: _refresh, child: policyList),
+        ),
+      ],
     );
   }
 }

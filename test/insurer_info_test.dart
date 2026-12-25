@@ -153,7 +153,14 @@ Future<void> _openInsurerInfo(
 
 class _EmptyDueRepository extends Fake implements PolicyRepository {
   @override
-  Future<List<PremiumDue>> listUpcomingDues(int days) async => const [];
+  Future<PortfolioOverview> getPortfolioOverview() async => PortfolioOverview(
+    asOf: DateTime.utc(2026, 12, 10),
+    dueThisMonthInr: '0.00',
+    collectedThisMonthInr: '0.00',
+    collectedLastMonthInr: '0.00',
+    activePolicyCount: 0,
+    upcomingDues: const [],
+  );
 }
 
 class _SignedInAuthRepository extends Fake implements AuthRepository {
