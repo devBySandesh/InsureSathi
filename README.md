@@ -1,94 +1,115 @@
-# InsureSathi
+<div align="center">
+  <img src="assets/icons/app_icon.png" alt="InsureSathi app icon" width="110" />
 
-InsureSathi is an Android prototype for LIC advisors. The planned workflow lets an advisor enter a policy, save it as a draft, review and approve it, and see when its next premium is due.
+  # InsureSathi
 
-The Flutter app uses Supabase Auth for sign-in and sign-up. Open **Active** to view approved policies and **Drafts** to create, save, and reopen policy drafts.
+  **Your insurance portfolio, organised in one calm place.**
 
-## Run on Android
+  InsureSathi helps insurance advisors and agents manage clients, policies, renewals, and everyday client service from their Android phone.
+</div>
 
-- Use Flutter **3.50.1**, which includes Dart **3.14.0**.
-- Set up Android Studio and the Android SDK, including Android SDK Platform 36. Follow the [Flutter Android setup guide](https://docs.flutter.dev/platform-integration/android/setup).
-- Start an Android emulator or connect a phone with USB debugging enabled and authorize your computer. The development phone is a Motorola Edge 60 Fusion (Android API 37).
+---
 
-From the repository root, check the Android toolchain, fetch dependencies, and find your device:
+## Why InsureSathi
 
-```bash
-flutter doctor -v
-flutter pub get
-flutter devices
-```
+Insurance work rarely lives in one place. Policy details are scattered across files, renewals are easy to miss, and clients expect quick answers when they call.
 
-Replace `DEVICE_ID` with the Android device ID from `flutter devices`:
+InsureSathi brings the whole day-to-day workflow into one focused app: keep every policy organised, see what is due next, and share a clear policy summary in seconds.
 
-```bash
-flutter run -d DEVICE_ID
-```
+<p align="center">
+  <img src="assets/onboarding/client_directory.webp" width="31%" alt="Client directory and active policy overview" />
+  <img src="assets/onboarding/upcoming_dues.webp" width="31%" alt="Upcoming premium dues and WhatsApp reminder" />
+  <img src="assets/onboarding/policy_summary.webp" width="31%" alt="Policy summary PDF sharing and calling a client" />
+</p>
 
-On the phone, enter the credentials for a confirmed Supabase test user and tap **Sign In**. The app opens on **Upcoming Dues**. Run `flutter analyze` from the repository root to check the Dart code.
+## Everything you need in one app
 
-### Policies database
+### A dashboard that starts with what matters
 
-Start with a Supabase database that already has the portfolio tables. Apply the shared insurers migration, then the policy drafts migration. [Portfolio schema reference](database/schema.sql) · [Shared insurers](database/migrations/002_manage_shared_insurers.sql) · [Policy drafts](database/migrations/003_save_policy_drafts.sql)
+- See **premium collected this month** and how it compares with the previous month.
+- Check **premium due this month** and your **active policy count** at a glance.
+- Preview the nearest **upcoming dues** and jump into the full list in one tap.
+- Pull down to refresh whenever payments or policies change.
 
-Apply the policy nominees migration after the policy drafts migration. Approved policies require at least one complete nominee. Nominee shares are split equally, with any remaining hundredths of a percent assigned in form order. [Policy nominees migration](database/migrations/005_save_policy_nominees.sql)
+### Build and manage your policy portfolio
 
-After the policy drafts migration, apply the migration that grants advisors read access to their approved policies. [Active policies migration](database/migrations/006_read_active_policies.sql)
+- Create policies for **Life, Health, and Motor** insurance.
+- Save an unfinished entry as a **draft** with just a policy number, then come back and complete it later.
+- Edit, reopen, or delete drafts before they are approved.
+- Approve a complete policy and move it straight into **Active**.
+- **Search** active and archived policies by policyholder name or policy number.
+- **Archive** policies you no longer want in your active view and restore them whenever needed.
 
-Apply the policy form migration after the nominees and Active migrations. **Save Draft** requires a policy number and stores unfinished form entries. **Save Policy** validates the completed form and moves the policy to **Active**. [Policy form migration](database/migrations/007_save_and_approve_policies.sql)
+### Capture every important policy detail
 
-After migrations 001 and 007, apply the policy agent migration. New drafts and policies get their `agent_id` from the agent profile linked to the signed-in account. [Policy agent migration](database/migrations/008_default_policy_agent_id.sql)
+- Add coverage dates, premium amount, payment frequency, and premium due day.
+- Store **Life** policy details including basic sum assured, policy term, premium paying term, and maturity date.
+- Add multiple **nominees** with relationship, date of birth, and clearly displayed shares.
+- Add optional **riders** with each rider's name and installment premium.
+- Keep the same **policyholder** linked to multiple policies, or create a new policyholder while filling a form.
+- Use Indian currency formatting throughout the app for faster, clearer entry.
 
-After migration 008, apply the policyholder agent migration so policyholders created during approval get the same signed-in agent ID. [Policyholder agent migration](database/migrations/009_default_policyholder_agent_id.sql)
+### Stay ahead of every renewal
 
-Apply migration 010 to allow advisors to read approved policy details. Then apply migration 011 before installing the updated Android app. Advisors with older app builds can still save drafts. Open a draft with riders in the updated app to review and approve it. [Approved detail reads](database/migrations/010_read_approved_policy_nominees.sql) · [Riders and reusable policyholders](database/migrations/011_policy_riders_and_policyholders.sql)
+- Open **Upcoming Dues** from the dashboard to see everything due in the next **7 or 15 days**.
+- Overdue premiums stay at the top, with a live countdown showing how much time is left.
+- See the total installment amount, policyholder name, and policy number in one row.
+- **Swipe left or right** to mark an installment as paid, with a confirmation step to prevent mistakes.
+- Once a payment is recorded, the next installment appears automatically when it falls inside the selected window.
+- Keyboard shortcuts and screen-reader actions make payment updates easier for everyone.
+- Tap any due to open the full policy details.
 
-Apply migration 012 after 011. New schedules use the coverage start month. Existing policies and drafts use their saved due date as the schedule's starting point. [Recurring premium migration](database/migrations/012_recurring_premium_due.sql)
+### Share policy summaries and contact clients fast
 
-Apply migration 013 after 012 to enable **Delete draft**. It permanently removes the selected draft and its detail rows and reserves the draft ID to block late saves. [Draft deletion migration](database/migrations/013_delete_policy_drafts.sql)
+- Open a policy to see its complete summary: policyholder, coverage, premiums, riders, nominees, and insurer details.
+- Tap a policyholder's phone number to **call** or open **WhatsApp** with a ready-to-send premium reminder.
+- Open the insurer's website directly from the policy details.
+- Generate a clean **policy summary PDF** and share it with a client from the phone's share sheet.
 
-Apply migration 014 to enable **Archive policy** in the policy details menu. To restore a policy, open it from **Archived** and select **Restore policy**. [Policy archive migration](database/migrations/014_archive_policies.sql)
+### Import policies in bulk
 
-Apply migration 015 after 014 and before distributing the updated Android app. Existing approved and archived policies start tracking at their first eligible installment on or after the migration date in India Standard Time. Newly approved policies start on or after their approval date. The migration contains the payment log and both RPCs used by **Upcoming Dues**. Verify the API schema reload in the test database before release.  
+- Move a whole book of policies into **Drafts** with a CSV import.
+- Import up to **500 policies** at a time, with a built-in header template and example row.
+- Get row-by-row validation before importing, so incomplete or mismatched entries are easy to fix.
+- Duplicate policies already in your portfolio are skipped automatically.
+- Open imported drafts to finish any remaining details before approval.
 
-Earlier database files are Git-ignored in this checkout. Deliver the same migration file used in staging with the database release and verify its SHA-256 before applying it.
+### Keep your insurer and plan catalogue ready
 
-Insurers and plans are shared. Each advisor sees policies and policyholders assigned to their Supabase user ID through `advisor_id`. To use existing demo records, assign the intended account to the fictional policyholders and their policies in the same transaction.
+- Add and manage **insurers**, including their website addresses.
+- Add **plans** under the right insurer with their plan codes.
+- Use the same catalogue across policy forms and CSV imports.
+- Insurers or plans that are already in use are protected from accidental removal.
 
-### Advisor profiles and photos
+### Make the app yours
 
-1. Run the profile migration in **Supabase → SQL Editor** for the project the app uses. It adds `public.agents.avatar_path`, repairs the Auth-to-agent sync, and backfills name and phone from Auth metadata where present. Existing linked agent IDs are retained. Accounts without a linked row receive a new agent, so check existing `auth_user_id` links for advisors with established policy records. [Profile migration](database/migrations/016_agent_profiles.sql)
-2. In **Storage → Buckets**, verify that `insuresathi-profile-avatars` is private, allows `image/jpeg`, and has a 1 MiB file size limit. The migration creates the bucket and lets authenticated users read, upload, and delete photos under their own Auth user ID. [Supabase Storage access control](https://supabase.com/docs/guides/storage/security/access-control)
-3. Rebuild the Android app. Open **My Profile**, edit the name or contact phone, then select **Add photo** and confirm the crop. **Save changes** persists the details and the photo. Reopen the profile or drawer to check the saved photo.
+- Sign in with email and password or **Continue with Google**.
+- Create an account with your name and optional phone number, with email confirmation for new sign-ups.
+- Update your **name, contact phone, and profile photo** from **My Profile**.
+- Crop a new profile photo to a clean circular image before saving.
 
-To verify the saved database values, replace `AUTH_USER_UUID` with the advisor’s ID from **Authentication → Users** and run this query in SQL Editor.
+## Your workspace stays yours
 
-```sql
-select full_name, phone, avatar_path
-from public.agents
-where auth_user_id = 'AUTH_USER_UUID';
-```
+Each advisor's policies, policyholders, drafts, and profile photo are kept separate under their signed-in account. InsureSathi is designed to keep client information private while making day-to-day portfolio work quicker.
 
-### Email confirmation
+## How it works
 
-In the Supabase dashboard, add `dev.insuresathi.app://auth-callback` under **Authentication → URL Configuration → Redirect URLs**. The **Confirm signup** email should link to `{{ .ConfirmationURL }}` so Supabase includes the app redirect.
+1. **Sign in** and complete the short welcome tour.
+2. **Add policies** one at a time or import a CSV to create drafts in bulk.
+3. **Review and approve** complete policies so they appear in **Active**.
+4. **Track dues**, mark payments as paid, and share policy summaries whenever a client needs them.
 
-Install the updated Android app, sign up, then open the new confirmation email on the same device. After Supabase confirms the address, the link opens InsureSathi and takes the user to the portfolio.
+## Future scope
 
-## Planned advisor workflow
+InsureSathi is built to grow with an advisor's practice. Planned directions include:
 
-1. Sign in with a trial account. Supabase Auth and PostgreSQL row-level security will restrict each advisor to their own records.
-2. Enter the policy number and choose **Add Policyholder** to find someone assigned to your agent ID. **Add New** creates a reusable policyholder immediately. Under **Riders**, enter each rider's name and installment premium in INR. Rider coverage starts on the policy coverage start date.
-3. Save and reopen an unfinished draft, or delete it from **Drafts**. Review and approve a complete policy. One policyholder can be linked to multiple policies.
-4. View approved policies in **Active**. **Upcoming Dues** shows the oldest unpaid installment for each eligible policy. Use the 7- or 15-day filter to see today's and upcoming installments in India Standard Time. Overdue installments stay at the top in both views. A due date ends at midnight IST after the scheduled day.
-5. Tap a due or its info button to open Policy Details. Swipe left or right to confirm **Mark as paid** after receiving the payment. On a focused row, use Shift+Left or Shift+Right, or choose **Mark as paid** from the screen reader’s actions. The installment disappears, and its successor appears if it meets the selected filter.
+- **Automated renewal reminders** through scheduled WhatsApp or SMS notifications.
+- **A client document vault and claims tracker** for policy papers, claim helplines, and claim status.
+- **Team workspaces** for agencies with multiple advisors and support staff.
+- **Business insights** such as renewal forecasts, commission tracking, and performance reports.
 
-Use fictional records in development, demos, and the advisor trial. Share trial credentials privately and keep passwords and privileged keys out of Git.
+---
 
-## Project layout
-
-| Path | Contents |
-| --- | --- |
-| [`lib/main.dart`](lib/main.dart) | App entry point, theme, Supabase account screens, and portfolio tabs |
-| [`assets/icons/`] | Editable SVG and PNG icon artwork |
-| [`android/`] | Android app configuration and launcher resources |
-| [`pubspec.yaml`](pubspec.yaml) | Dart SDK constraint, dependencies, and asset declarations |
+<div align="center">
+  <strong>InsureSathi</strong> · Simpler policies. Clearer renewals. Happier clients.
+</div>
