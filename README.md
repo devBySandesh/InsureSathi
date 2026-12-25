@@ -120,16 +120,14 @@ Each feature talks to Supabase through a repository class, so screens stay focus
 
 ## Getting started
 
-You need Flutter with Dart SDK `^3.14.0` and a Supabase project with the InsureSathi schema and row-level security policies applied.
+You need Flutter with Dart SDK `^3.14.0`.
 
 ```bash
 flutter pub get
-flutter run \
-  --dart-define=SUPABASE_URL=<your-supabase-url> \
-  --dart-define=SUPABASE_PUBLISHABLE_KEY=<your-supabase-publishable-key>
+flutter run
 ```
 
-The Supabase URL and publishable key are passed at build time with `--dart-define`, so no project credentials live in the source. In Android Studio, add the same two `--dart-define` arguments under **Run > Edit Configurations > Additional run args**.
+The app connects to its Supabase project using the configuration in `lib/main.dart`. If you fork this project, point that configuration at your own Supabase project with the InsureSathi schema and row-level security policies applied.
 
 ## Testing
 
